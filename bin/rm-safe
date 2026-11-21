@@ -1310,6 +1310,7 @@ Usage:
   rm-safe [OPTIONS] FILE...
   rm-safe --undo [-N]
   rm-safe --undo-picker [-N]
+  rm-safe --log
 
 Options:
   -f, --force        Override protection prompts
@@ -1321,6 +1322,7 @@ Options:
   --test             Run integrated test suite
   --undo             Restore the most recent TRASH_MANUAL entry
   --undo-picker      Pick a TRASH_MANUAL entry to restore (uses gum or fzf)
+  --log              Print the Trash action log, newest first
 
 Undo offsets:
   Pass a negative number like -2 to restore the 2nd most recent
@@ -1362,6 +1364,18 @@ end
 local args = {}
 for i = 1, #arg do
 	args[#args + 1] = arg[i]
+end
+
+if args[1] == "--log" then
+	if #args ~= 1 then
+		stderr_write("rm-safe: --log does not accept operands\n")
+		exit_with(1)
+	end
+	local base = get_trash_base()
+	if not base then exit_with(1) end
+	LOG_DIR = path_join(base, "rm-safe-log")
+	for _, line in ipairs(reverse_log_lines() or {}) do io.write(line, "\n") end
+	exit_with(0)
 end
 
 local undo_mode = nil

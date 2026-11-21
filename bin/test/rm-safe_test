@@ -195,6 +195,21 @@ else
 	((fails++))
 fi
 
+# Log retrieval is read-only and supports fragments with spaces in their names.
+reset_trash
+((tests++))
+audit_name="$WORK_DIR/log sample"
+printf 'logged file\n' > "$audit_name"
+run_cmd "$audit_name"
+logged_trash_status=$RM_RC
+run_cmd --log
+if [[ "$logged_trash_status" -eq 0 && "$RM_RC" -eq 0 && "$RM_OUT" == *TRASH_MANUAL*"$audit_name"* && ! -e "$audit_name" ]]; then
+	echo "OK --log prints the newest Trash entry without restoring it"
+else
+	printf 'FAIL --log did not read the Trash entry: %s\n' "$RM_ERR" >&2
+	((fails++))
+fi
+
 # Test 1: --undo restores last TRASH_MANUAL and logs TRASH_RESTORE
 reset_trash
 ((tests++))

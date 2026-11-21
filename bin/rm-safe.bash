@@ -345,11 +345,13 @@ is_interactive_terminal() {
 # sites pass "$LOG_DIR" or "$LOG_FILE" — either way we do the same thing).
 reverse_log_lines() {
 	[[ -z $LOG_DIR || ! -d $LOG_DIR ]] && return 1
-	# `sort -r` gives lexicographic descending; because filenames begin
-	# with epoch-ns, that's equivalent to newest-first.
-	"$GFIND" "$LOG_DIR" -mindepth 1 -maxdepth 1 -type f 2>/dev/null \
-		| sort -r \
-		| xargs cat 2>/dev/null
+	# Names start with sortable timestamps. Keep separators NUL-delimited
+	# because the encoded portion can contain spaces and quotes.
+	local sorter
+	sorter=$(type -P gsort || type -P sort) || return 1
+	"$GFIND" "$LOG_DIR" -mindepth 1 -maxdepth 1 -type f -print0 2>/dev/null \
+		| "$sorter" -zr \
+		| xargs -0 cat 2>/dev/null
 }
 
 strip_ansi() {
@@ -1013,6 +1015,7 @@ show_help() {
 		  rm-safe [OPTIONS] FILE...
 		  rm-safe --undo [-N]
 		  rm-safe --undo-picker [-N]
+		  rm-safe --log
 
 		Options:
 		  -f, --force        Override protection prompts
@@ -1024,6 +1027,7 @@ show_help() {
 		  --test             Run integrated test suite
 		  --undo             Restore the most recent TRASH_MANUAL entry
 		  --undo-picker      Pick a TRASH_MANUAL entry to restore (uses gum or fzf)
+		  --log              Print the Trash action log, newest first
 
 		Undo offsets:
 		  Pass a negative number like -2 to restore the 2nd most recent
@@ -1300,6 +1304,12 @@ run_tests() {
 main() {
 	local undo_mode=""
 	local undo_offset_arg=""
+	if [[ "${1:-}" == --log ]]; then
+		[[ $# == 1 ]] || { printf '%s\n' 'rm-safe: --log does not accept operands' >&2; exit 1; }
+		LOG_DIR="$(get_trash_base)/rm-safe-log"
+		[[ ! -d "$LOG_DIR" ]] || reverse_log_lines
+		exit "$?"
+	fi
 
 	# Parse options
 	while [[ $# -gt 0 ]]; do
