@@ -30,6 +30,10 @@ IMPL="${RM_SAFE_IMPL:-$REPO_ROOT/bin/rm-safe}"
 REAL_RM=$([ -x /bin/rm ] && echo /bin/rm || command -v rm || echo rm)
 TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/rm-safe-fsshim.XXXXXX")
 trap '"$REAL_RM" -rf "$TEST_DIR"' EXIT
+# The fixtures sit in the system temp directory, where rm-safe deletes outright; these tests
+# exercise the Trash, so the temp-directory rule gets an empty zone of its own.
+mkdir -p "$TEST_DIR/temp-zone"
+export RM_SAFE_TEMP_DIRS="$TEST_DIR/temp-zone"
 
 ok()   { echo "OK   $1"; }
 bad()  { echo "FAIL $1" >&2; ((fails++)); }

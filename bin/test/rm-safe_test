@@ -19,6 +19,10 @@ trap '"$REAL_RM" -rf "$TEST_DIR"' EXIT
 HOME_DIR="$TEST_DIR/home"
 XDG_DIR="$TEST_DIR/xdg"
 WORK_DIR="$TEST_DIR/work"
+# The fixtures live under the system temp directory, where rm-safe deletes outright; give the
+# temp-directory rule its own zone so every other test still exercises the Trash.
+TEMP_ZONE="$TEST_DIR/temp-zone"
+export RM_SAFE_TEMP_DIRS="$TEMP_ZONE"
 BIN_DIR="$TEST_DIR/bin"
 BASH_DIR="$(dirname "$(command -v bash)")"
 HOST_PATH="$PATH"
@@ -245,6 +249,85 @@ for count in 0 -1 x 2x ''; do
 	if [[ $RM_RC -ne 1 || $RM_ERR != *'--log=N'* ]]; then bad_counts=$((bad_counts + 1)); printf 'FAIL --log=%s was accepted (rc=%s)\n' "$count" "$RM_RC" >&2; fi
 done
 if ((bad_counts == 0)); then echo "OK --log=N rejects counts that are not positive whole numbers"; else ((fails++)); fi
+
+# Paths in the system temp directory are deleted outright, not trashed or logged. A directory
+# still needs -r, a symlink goes without its target, and ".." cannot smuggle a path into the zone.
+reset_trash
+((tests++))
+mkdir -p "$TEMP_ZONE/dir/sub" "$WORK_DIR/kept-target"
+printf 'scratch\n' > "$TEMP_ZONE/scratch.txt"
+printf 'target\n' > "$WORK_DIR/kept-target/file"
+ln -s "$WORK_DIR/kept-target" "$TEMP_ZONE/link"
+printf 'escape\n' > "$WORK_DIR/escaped.txt"
+run_cmd "$TEMP_ZONE/scratch.txt"; zone_file_rc=$RM_RC
+run_cmd "$TEMP_ZONE/dir"; zone_norec_rc=$RM_RC
+run_cmd -r "$TEMP_ZONE/dir"; zone_dir_rc=$RM_RC
+run_cmd "$TEMP_ZONE/link"; zone_link_rc=$RM_RC
+run_cmd "$TEMP_ZONE/../work/escaped.txt"; zone_escape_rc=$RM_RC
+zone_trashed=$(find "$TRASH_FILES" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
+if [[ $zone_file_rc -eq 0 && ! -e $TEMP_ZONE/scratch.txt && $zone_norec_rc -ne 0 && $zone_dir_rc -eq 0 && ! -e $TEMP_ZONE/dir &&
+	$zone_link_rc -eq 0 && ! -L $TEMP_ZONE/link && -f $WORK_DIR/kept-target/file &&
+	$zone_escape_rc -eq 0 && ! -e $WORK_DIR/escaped.txt && $zone_trashed -eq 1 ]] &&
+	! read_all_logs | grep -q -e 'scratch.txt' -e 'temp-zone/link'; then
+	echo "OK paths in the system temp directory are deleted outright"
+else
+	printf 'FAIL temp directory rule (file=%s norec=%s dir=%s link=%s escape=%s trashed=%s)\n' \
+		"$zone_file_rc" "$zone_norec_rc" "$zone_dir_rc" "$zone_link_rc" "$zone_escape_rc" "$zone_trashed" >&2
+	((fails++))
+fi
+
+# A zone of "/" is ignored, and a sibling whose name merely starts with the zone's is outside it.
+reset_trash
+((tests++))
+mkdir -p "$TEMP_ZONE-sibling"
+printf 'sibling\n' > "$TEMP_ZONE-sibling/kept.txt"
+printf 'root zone\n' > "$WORK_DIR/root-zone.txt"
+run_cmd "$TEMP_ZONE-sibling/kept.txt"; sibling_rc=$RM_RC
+RM_SAFE_TEMP_DIRS=/ run_cmd "$WORK_DIR/root-zone.txt"; root_rc=$RM_RC
+guard_trashed=$(find "$TRASH_FILES" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
+if [[ $sibling_rc -eq 0 && $root_rc -eq 0 && $guard_trashed -eq 2 ]]; then
+	echo "OK a root zone and a same-prefix sibling still go to the Trash"
+else
+	printf 'FAIL zone guards (sibling=%s root=%s trashed=%s)\n' "$sibling_rc" "$root_rc" "$guard_trashed" >&2
+	((fails++))
+fi
+
+# With RM_SAFE_NOTICE=1, which the rm shim sets, stderr names what went to the Trash and only
+# that: temp-directory deletions are not listed, and without the variable nothing is printed.
+reset_trash
+((tests++))
+for name in one two three four; do printf '%s\n' "$name" > "$WORK_DIR/notice-$name"; done
+printf 'temp\n' > "$TEMP_ZONE/notice-temp"
+RM_SAFE_NOTICE=1 run_cmd "$WORK_DIR/notice-one" "$TEMP_ZONE/notice-temp" "$WORK_DIR/notice-two" "$WORK_DIR/notice-three" "$WORK_DIR/notice-four"
+notice_rc=$RM_RC notice_err=$RM_ERR
+printf 'quiet\n' > "$WORK_DIR/notice-quiet"
+run_cmd "$WORK_DIR/notice-quiet"; quiet_err=$RM_ERR
+printf 'temp\n' > "$TEMP_ZONE/notice-temp-only"
+RM_SAFE_NOTICE=1 run_cmd "$TEMP_ZONE/notice-temp-only"; temp_only_err=$RM_ERR
+if [[ $notice_rc -eq 0 && $notice_err == *"moved to the Trash instead of deleting: $WORK_DIR/notice-one, $WORK_DIR/notice-two, $WORK_DIR/notice-three and 1 more."* &&
+	$notice_err != *notice-temp* && $notice_err == *'OBLITERATE=1 rm'* && $quiet_err != *'moved to the Trash'* && $temp_only_err != *'moved to the Trash'* ]]; then
+	echo "OK the Trash notice names only what was trashed, and only when asked"
+else
+	printf 'FAIL Trash notice (rc=%s): %s | quiet: %s | temp only: %s\n' "$notice_rc" "$notice_err" "$quiet_err" "$temp_only_err" >&2
+	((fails++))
+fi
+
+# Removing something already in the Trash deletes it for good, with its .trashinfo record.
+reset_trash
+((tests++))
+printf 'twice\n' > "$WORK_DIR/twice.txt"
+run_cmd "$WORK_DIR/twice.txt"; trash_first_rc=$RM_RC
+trash_entry=$(find "$TRASH_FILES" -mindepth 1 -maxdepth 1 | head -n 1)
+trash_info="$TRASH_INFO/${trash_entry##*/}.trashinfo"
+[[ -e $trash_info ]]; trash_info_before=$?
+run_cmd "$trash_entry"; trash_second_rc=$RM_RC
+if [[ $trash_first_rc -eq 0 && -n $trash_entry && $trash_info_before -eq 0 && $trash_second_rc -eq 0 && ! -e $trash_entry && ! -e $trash_info &&
+	$(find "$TRASH_FILES" -mindepth 1 | wc -l | tr -d ' ') -eq 0 ]]; then
+	echo "OK removing a Trash entry deletes it and its record"
+else
+	printf 'FAIL Trash entry removal (first=%s entry=%s info-before=%s second=%s)\n' "$trash_first_rc" "$trash_entry" "$trash_info_before" "$trash_second_rc" >&2
+	((fails++))
+fi
 
 # Test 1: --undo restores last TRASH_MANUAL and logs TRASH_RESTORE
 reset_trash

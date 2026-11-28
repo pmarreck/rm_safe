@@ -55,6 +55,7 @@ int access(const char *path, int mode);
 long readlink(const char *path, char *buf, unsigned long bufsize);
 int mkdir(const char *path, unsigned int mode);
 char *getcwd(char *buf, unsigned long size);
+char *realpath(const char *path, char *resolved_path);
 void *opendir(const char *name);
 int closedir(void *dirp);
 char *strerror(int errnum);
@@ -1255,6 +1256,71 @@ local function prompt_yes_no(prompt)
 	return ch:match("^[Yy]$") ~= nil
 end
 
+-- Paths already in the Trash, or in the system temp directory, are deleted outright (owner,
+-- 2026-11-28): removing a Trash entry means it, and temporary files are disposable. Scripts that
+-- clean their temp files no longer fill the Trash. RM_SAFE_TEMP_DIRS (colon-separated) replaces
+-- the default $TMPDIR:/tmp list. Nothing is logged: there is nothing to undo, and logging the
+-- deletion of old log fragments, which live in the Trash, would write new ones.
+local function real_dir(path)
+	local buf = ffi.new("char[4096]")
+	if path == "" or ffi.C.realpath(path, buf) == nil then return nil end
+	return ffi.string(buf)
+end
+
+local DELETE_ZONES = nil
+local function delete_zones()
+	if DELETE_ZONES then return DELETE_ZONES end
+	DELETE_ZONES = {}
+	local temp = os.getenv("RM_SAFE_TEMP_DIRS") or ((os.getenv("TMPDIR") or "") .. ":/tmp")
+	for dir in temp:gmatch("[^:]+") do
+		local real = real_dir(dir)
+		if real then DELETE_ZONES[#DELETE_ZONES + 1] = { path = real, kind = "temp" } end
+	end
+	local trash = real_dir(TRASH_BASE_DIR)
+	if trash then DELETE_ZONES[#DELETE_ZONES + 1] = { path = trash, kind = "trash" } end
+	return DELETE_ZONES
+end
+
+-- The zone strictly containing ITEM, judged by its real parent directory so ".." and symlinked
+-- parents cannot move a path in or out, and a final symlink is the link itself, not its target.
+-- A zone of "/" never matches: no canonical path starts with "//".
+local function delete_zone(item)
+	local abs = resolve_path(item)
+	local parent = real_dir(dirname(abs))
+	if not parent then return nil end
+	local full = path_join(parent, basename(abs))
+	for _, zone in ipairs(delete_zones()) do
+		if full:sub(1, #zone.path + 1) == zone.path .. "/" then return zone, full end
+	end
+	return nil
+end
+
+local function delete_outright(item, zone, full)
+	if opts.interactive and not opts.force then
+		if not prompt_yes_no("rm-safe: Delete '" .. item .. "' permanently? (y/n): ") then return true end
+	end
+	local real_rm = resolve_real_tool("rm")
+	if not real_rm then
+		stderr_write("rm-safe: Error: no system rm to delete '" .. item .. "'; nothing was deleted\n")
+		return false
+	end
+	local flags = is_directory_nonlink(full) and " -rf -- " or " -f -- "
+	if shell_status(shell_quote(real_rm) .. flags .. shell_quote(full)) ~= 0 then
+		stderr_write("rm-safe: Error: could not delete '" .. item .. "'\n")
+		return false
+	end
+	-- A top-level Trash entry takes its .trashinfo record with it.
+	if zone.kind == "trash" and dirname(full) == real_dir(TRASH_FILES_DIR) then
+		local info = path_join(TRASH_INFO_DIR, basename(full) .. ".trashinfo")
+		if path_exists(info) then shell_status(shell_quote(real_rm) .. " -f -- " .. shell_quote(info)) end
+	end
+	verbose("Deleted permanently (" .. (zone.kind == "trash" and "already in the Trash" or "temporary") .. "): " .. full)
+	return true
+end
+
+-- Items actually moved to the Trash, for the notice the rm shim asks for.
+local TRASHED_ITEMS = {}
+
 local function trash_item(item)
 	local abs_path = resolve_path(item)
 	verbose("Processing: " .. item .. " -> " .. abs_path)
@@ -1289,10 +1355,12 @@ local function trash_item(item)
 	if OS == "Linux" then
 		if HAS_GIO and shell_status("gio trash -- " .. shell_quote(item) .. " 2>/dev/null") == 0 then
 			log_action("TRASH_GIO", abs_path)
+			TRASHED_ITEMS[#TRASHED_ITEMS + 1] = item
 			return true
 		end
 		if HAS_TRASHPUT and shell_status("trash-put -- " .. shell_quote(item) .. " 2>/dev/null") == 0 then
 			log_action("TRASH_TRASHPUT", abs_path)
+			TRASHED_ITEMS[#TRASHED_ITEMS + 1] = item
 			return true
 		end
 	end
@@ -1300,6 +1368,7 @@ local function trash_item(item)
 	local trash_name, trash_path = place_in_trash(abs_path)
 	if trash_name then
 		log_action("TRASH_MANUAL", abs_path, trash_path)
+		TRASHED_ITEMS[#TRASHED_ITEMS + 1] = item
 		verbose("Moved '" .. item .. "' to trash as '" .. trash_name .. "'")
 		return true
 	end
@@ -1338,6 +1407,10 @@ Options:
 Undo offsets:
   Pass a negative number like -2 to restore the 2nd most recent
   TRASH_MANUAL entry (so -1 is the default).
+
+Deleted outright, not trashed or logged:
+  Paths inside the system temp directory ($TMPDIR and /tmp; RM_SAFE_TEMP_DIRS
+  replaces that list) or already in the Trash.
 
 Trash location: %s
   Files: %s
@@ -1547,14 +1620,30 @@ for _, item in ipairs(operands) do
 			log_action("FAIL_ISDIR", resolve_path(item))
 			exit_code = 1
 		else
-			if is_directory_nonlink(item) and opts.recursive then
-				verbose("Atomically moving directory to trash: " .. item)
-			end
-			if not trash_item(item) then
-				exit_code = 1
+			local zone, full = delete_zone(item)
+			if zone then
+				if not delete_outright(item, zone, full) then
+					exit_code = 1
+				end
+			else
+				if is_directory_nonlink(item) and opts.recursive then
+					verbose("Atomically moving directory to trash: " .. item)
+				end
+				if not trash_item(item) then
+					exit_code = 1
+				end
 			end
 		end
 	end
+end
+
+-- The rm shim sets RM_SAFE_NOTICE=1 so a script that ran rm expecting deletion learns
+-- what went to the Trash instead. Items deleted outright are not listed.
+if os.getenv("RM_SAFE_NOTICE") == "1" and #TRASHED_ITEMS > 0 then
+	local shown = {}
+	for k = 1, math.min(3, #TRASHED_ITEMS) do shown[k] = TRASHED_ITEMS[k] end
+	local more = #TRASHED_ITEMS > 3 and (" and " .. (#TRASHED_ITEMS - 3) .. " more") or ""
+	stderr_write("rm override: moved to the Trash instead of deleting: " .. table.concat(shown, ", ") .. more .. ". Restore with rm-safe --undo; delete permanently with OBLITERATE=1 rm.\n")
 end
 
 exit_with(exit_code)

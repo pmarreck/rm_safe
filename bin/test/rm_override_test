@@ -19,6 +19,10 @@ test_dir=$(mktemp -d "${TMPDIR:-/tmp}/rm-override-test.XXXXXX")
 # deleting them -- the suite would slowly fill the developer's Trash.
 REAL_RM=$([ -x /bin/rm ] && echo /bin/rm || command -v rm || echo rm)
 trap '"$REAL_RM" -rf "$test_dir"' EXIT
+# Fixtures sit in the system temp directory, where rm-safe deletes outright; these tests
+# exercise the Trash, so the temp-directory rule gets an empty zone of its own.
+mkdir -p "$test_dir/temp-zone"
+export RM_SAFE_TEMP_DIRS="$test_dir/temp-zone"
 
 # PATH must still contain bash/dirname/etc for the shim's shebang; avoid rm-safe presence
 PATH_SAFE="/usr/local/bin:/usr/bin:/bin"
@@ -652,66 +656,68 @@ else
 	((fails++))
 fi
 
-# Tests 31-35: a script that calls this rm should learn that it moved files to the Trash, and
-# --obliterate is the explicit way to delete permanently with the system rm.
+# Tests 31-35: rm-safe names what it moved to the Trash when the shim asks (RM_SAFE_NOTICE=1),
+# and OBLITERATE=1 is the explicit way to delete permanently with the system rm.
 notice_dir="$test_dir/notice"
 mkdir -p "$notice_dir"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$TMPDIR/notice-safe-calls"\nexit "${FAKE_SAFE_RC:-0}"\n' >"$notice_dir/rm-safe"
+printf '#!/bin/sh\nprintf "%%s|%%s\\n" "${RM_SAFE_NOTICE:-unset}" "$*" >> "$TMPDIR/notice-safe-calls"\n' >"$notice_dir/rm-safe"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$TMPDIR/notice-real-calls"\n' >"$notice_dir/real-rm"
 chmod +x "$notice_dir/rm-safe" "$notice_dir/real-rm"
 notice_shim() { TMPDIR="$test_dir" REAL_RM="${NOTICE_REAL_RM:-$notice_dir/real-rm}" PATH="$notice_dir:$LUAJIT_STUB_DIR:$PATH_SAFE" "$RM_SHIM" "$@"; }
 
 ((tests++))
-notice_shim -f -- one two three four 2>"$test_dir/notice-err.txt"; notice_rc=$?
-if [[ $notice_rc -eq 0 ]] && grep -q 'moved to the Trash' "$test_dir/notice-err.txt" && grep -q 'one, two, three and 1 more' "$test_dir/notice-err.txt" &&
-	grep -q 'rm --obliterate' "$test_dir/notice-err.txt" && [[ $(cat "$test_dir/notice-safe-calls") == '-f -- one two three four' ]]; then
-	echo "✓ rm shadow says on stderr that it moved files to the Trash"
-else
-	echo "✗ rm shadow did not report the Trash move: $(cat "$test_dir/notice-err.txt")" >&2
-	((fails++))
-fi
-
-((tests++))
-FAKE_SAFE_RC=1 notice_shim missing 2>"$test_dir/notice-fail-err.txt"; failed_rc=$?
-notice_shim --log 2>"$test_dir/notice-log-err.txt"
-if [[ $failed_rc -eq 1 ]] && ! grep -q 'moved to the Trash' "$test_dir/notice-fail-err.txt" "$test_dir/notice-log-err.txt"; then
-	echo "✓ rm shadow stays quiet when nothing was trashed"
-else
-	echo "✗ rm shadow reported a Trash move for a failure or --log (rc=$failed_rc)" >&2
-	((fails++))
-fi
-
-((tests++))
 : >"$test_dir/notice-safe-calls"
-notice_shim --obliterate -rf -- doomed 2>"$test_dir/obliterate-err.txt"; obliterate_rc=$?
-if [[ $obliterate_rc -eq 0 && $(cat "$test_dir/notice-real-calls" 2>/dev/null) == '-rf -- doomed' && ! -s "$test_dir/notice-safe-calls" && ! -s "$test_dir/obliterate-err.txt" ]]; then
-	echo "✓ --obliterate passes the remaining arguments to the system rm"
+notice_shim -f -- one two 2>"$test_dir/notice-err.txt"; notice_rc=$?
+if [[ $notice_rc -eq 0 && $(cat "$test_dir/notice-safe-calls") == '1|-f -- one two' && ! -s "$test_dir/notice-err.txt" ]]; then
+	echo "✓ rm shadow asks rm-safe to name what it trashed and prints nothing itself"
 else
-	echo "✗ --obliterate did not reach the system rm (rc=$obliterate_rc): $(cat "$test_dir/obliterate-err.txt")" >&2
+	echo "✗ rm shadow notice handoff: $(cat "$test_dir/notice-safe-calls") / $(cat "$test_dir/notice-err.txt")" >&2
 	((fails++))
 fi
 
 ((tests++))
-NOTICE_REAL_RM="$test_dir/no-such-rm" notice_shim --obliterate doomed 2>"$test_dir/obliterate-missing.txt"; missing_rc=$?
-NOTICE_REAL_RM="$RM_SHIM" notice_shim --obliterate doomed 2>"$test_dir/obliterate-self.txt"; self_rc=$?
-if [[ $missing_rc -ne 0 && $self_rc -ne 0 ]] && grep -q 'system rm' "$test_dir/obliterate-missing.txt" && grep -q 'system rm' "$test_dir/obliterate-self.txt"; then
-	echo "✓ --obliterate refuses a missing system rm or the shadow itself"
+: >"$test_dir/notice-safe-calls"; : >"$test_dir/notice-real-calls"
+OBLITERATE=1 notice_shim -rf -- doomed 2>"$test_dir/obliterate-err.txt"; obliterate_rc=$?
+if [[ $obliterate_rc -eq 0 && $(cat "$test_dir/notice-real-calls") == '-rf -- doomed' && ! -s "$test_dir/notice-safe-calls" && ! -s "$test_dir/obliterate-err.txt" ]]; then
+	echo "✓ OBLITERATE=1 passes the arguments to the system rm"
 else
-	echo "✗ --obliterate did not fail closed (missing rc=$missing_rc, self rc=$self_rc)" >&2
+	echo "✗ OBLITERATE=1 did not reach the system rm (rc=$obliterate_rc): $(cat "$test_dir/obliterate-err.txt")" >&2
 	((fails++))
 fi
 
-# With REAL_RM unset, --obliterate uses the NixOS system rm, else /bin/rm, and deletes for real.
+((tests++))
+: >"$test_dir/notice-safe-calls"; : >"$test_dir/notice-real-calls"
+OBLITERATE=0 notice_shim spared 2>/dev/null
+OBLITERATE=yes notice_shim spared-too 2>/dev/null
+notice_shim --obliterate spared-three 2>/dev/null
+if [[ ! -s "$test_dir/notice-real-calls" && $(cat "$test_dir/notice-safe-calls") == $'1|spared\n1|spared-too\n1|--obliterate spared-three' ]]; then
+	echo "✓ only OBLITERATE=1 bypasses the Trash"
+else
+	echo "✗ something other than OBLITERATE=1 reached the system rm: $(cat "$test_dir/notice-real-calls")" >&2
+	((fails++))
+fi
+
+((tests++))
+NOTICE_REAL_RM="$test_dir/no-such-rm" OBLITERATE=1 notice_shim doomed 2>"$test_dir/obliterate-missing.txt"; missing_rc=$?
+NOTICE_REAL_RM="$RM_SHIM" OBLITERATE=1 notice_shim doomed 2>"$test_dir/obliterate-self.txt"; self_rc=$?
+if [[ $missing_rc -ne 0 && $self_rc -ne 0 ]] && grep -q 'system rm' "$test_dir/obliterate-missing.txt" && grep -q 'system rm' "$test_dir/obliterate-self.txt"; then
+	echo "✓ OBLITERATE=1 refuses a missing system rm or the shadow itself"
+else
+	echo "✗ OBLITERATE=1 did not fail closed (missing rc=$missing_rc, self rc=$self_rc)" >&2
+	((fails++))
+fi
+
+# With REAL_RM unset, OBLITERATE=1 uses the NixOS system rm, else /bin/rm, and deletes for real.
 ((tests++))
 system_rm=""
 for candidate in /run/current-system/sw/bin/rm /bin/rm; do [[ -x $candidate ]] && { system_rm=$candidate; break; }; done
 doomed="$test_dir/obliterate-target"
 printf 'gone\n' >"$doomed"
-TMPDIR="$test_dir" PATH="$notice_dir:$LUAJIT_STUB_DIR:$PATH_SAFE" env -u REAL_RM "$RM_SHIM" --obliterate -- "$doomed" 2>"$test_dir/obliterate-default.txt"; default_rc=$?
+TMPDIR="$test_dir" PATH="$notice_dir:$LUAJIT_STUB_DIR:$PATH_SAFE" env -u REAL_RM OBLITERATE=1 "$RM_SHIM" -- "$doomed" 2>"$test_dir/obliterate-default.txt"; default_rc=$?
 if [[ -n $system_rm && $default_rc -eq 0 && ! -e $doomed ]] || [[ -z $system_rm && $default_rc -ne 0 && -e $doomed ]]; then
-	echo "✓ --obliterate finds the system rm without REAL_RM"
+	echo "✓ OBLITERATE=1 finds the system rm without REAL_RM"
 else
-	echo "✗ --obliterate default system rm (found '$system_rm', rc=$default_rc)" >&2
+	echo "✗ OBLITERATE=1 default system rm (found '$system_rm', rc=$default_rc)" >&2
 	((fails++))
 fi
 

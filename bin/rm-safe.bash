@@ -217,6 +217,7 @@ init() {
 		echo "rm-safe: Error: Cannot create trash directories" >&2
 		exit 1
 	}
+	init_delete_zones
 
 	# Best-effort log dir; silently disable logging on failure (TCC-blocked
 	# contexts on macOS can't create files in existing paths under ~/.Trash
@@ -921,6 +922,89 @@ get_unique_name() {
 }
 
 # Move single item to trash
+# Paths already in the Trash, or in the system temp directory, are deleted outright (owner,
+# 2026-11-28): removing a Trash entry means it, and temporary files are disposable. Scripts that
+# clean their temp files no longer fill the Trash. RM_SAFE_TEMP_DIRS (colon-separated) replaces
+# the default $TMPDIR:/tmp list. Nothing is logged: there is nothing to undo, and logging the
+# deletion of old log fragments, which live in the Trash, would write new ones.
+_real_dir() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
+DELETE_ZONES=()
+DELETE_ZONE_KINDS=()
+init_delete_zones() {
+	local list=${RM_SAFE_TEMP_DIRS-"${TMPDIR:-}:/tmp"} dir real
+	local -a dirs=()
+	IFS=: read -r -a dirs <<<"$list"
+	for dir in ${dirs[@]+"${dirs[@]}"}; do
+		[[ -n $dir ]] || continue
+		real=$(_real_dir "$dir") || continue
+		[[ -n $real ]] || continue
+		DELETE_ZONES+=("$real")
+		DELETE_ZONE_KINDS+=(temp)
+	done
+	real=$(_real_dir "$TRASH_BASE_DIR") || real=""
+	if [[ -n $real ]]; then
+		DELETE_ZONES+=("$real")
+		DELETE_ZONE_KINDS+=(trash)
+	fi
+}
+
+# Sets DELETE_KIND and DELETE_FULL when ITEM lies strictly inside a zone. Judged by the real parent
+# directory, so ".." and symlinked parents cannot move a path in or out, and a final symlink is
+# the link itself, not its target. A zone of "/" never matches: no canonical path starts with "//".
+delete_zone() {
+	local item=$1 dir base parent i
+	while [[ $item == */ && $item != / ]]; do item=${item%/}; done
+	if [[ $item == */* ]]; then
+		dir=${item%/*}
+		base=${item##*/}
+		[[ -n $dir ]] || dir=/
+	else
+		dir=.
+		base=$item
+	fi
+	if [[ $base == . || $base == .. ]]; then
+		DELETE_FULL=$(_real_dir "$item") || return 1
+	else
+		parent=$(_real_dir "$dir") || return 1
+		DELETE_FULL=${parent%/}/$base
+	fi
+	for i in ${DELETE_ZONES[@]+"${!DELETE_ZONES[@]}"}; do
+		if [[ $DELETE_FULL == "${DELETE_ZONES[i]}"/* ]]; then
+			DELETE_KIND=${DELETE_ZONE_KINDS[i]}
+			return 0
+		fi
+	done
+	return 1
+}
+
+delete_outright() {
+	local item=$1 flags=-f info
+	if [[ "$(opt_get interactive)" == true && "$(opt_get force)" != true ]]; then
+		read -p "rm-safe: Delete '$item' permanently? (y/n): " -n 1 -r </dev/tty
+		echo
+		[[ $REPLY =~ ^[Yy]$ ]] || return 0
+	fi
+	if [[ -z $REAL_RM_TOOL ]]; then
+		echo "rm-safe: Error: no system rm to delete '$item'; nothing was deleted" >&2
+		return 1
+	fi
+	[[ -d $DELETE_FULL && ! -L $DELETE_FULL ]] && flags=-rf
+	if ! "$REAL_RM_TOOL" "$flags" -- "$DELETE_FULL"; then
+		echo "rm-safe: Error: could not delete '$item'" >&2
+		return 1
+	fi
+	# A top-level Trash entry takes its .trashinfo record with it.
+	if [[ $DELETE_KIND == trash && ${DELETE_FULL%/*} == "$(_real_dir "$TRASH_FILES_DIR")" ]]; then
+		info="$TRASH_INFO_DIR/${DELETE_FULL##*/}.trashinfo"
+		if [[ -e $info || -L $info ]]; then "$REAL_RM_TOOL" -f -- "$info"; fi
+	fi
+	verbose "Deleted permanently ($DELETE_KIND): $DELETE_FULL"
+	return 0
+}
+
+# Items actually moved to the Trash, for the notice the rm shim asks for.
+TRASHED_ITEMS=()
+
 trash_item() {
 	local item=$1
 	local abs_path
@@ -993,12 +1077,14 @@ trash_item() {
 		if [[ $HAS_GIO == true ]]; then
 			if gio trash -- "$item" 2>/dev/null; then
 				log_action "TRASH_GIO" "$abs_path"
+				TRASHED_ITEMS+=("$item")
 				return 0
 			fi
 		fi
 		if [[ $HAS_TRASHPUT == true ]]; then
 			if trash-put -- "$item" 2>/dev/null; then
 				log_action "TRASH_TRASHPUT" "$abs_path"
+				TRASHED_ITEMS+=("$item")
 				return 0
 			fi
 		fi
@@ -1009,6 +1095,7 @@ trash_item() {
 	if place_in_trash_into trash_name place_err "$abs_path"; then
 		local trash_path="$TRASH_FILES_DIR/$trash_name"
 		log_action "TRASH_MANUAL" "$abs_path" "$trash_path"
+		TRASHED_ITEMS+=("$item")
 		verbose "Moved '$item' to trash as '$trash_name'"
 		return 0
 	else
@@ -1049,6 +1136,10 @@ show_help() {
 		Undo offsets:
 		  Pass a negative number like -2 to restore the 2nd most recent
 		  TRASH_MANUAL entry (so -1 is the default).
+
+		Deleted outright, not trashed or logged:
+		  Paths inside the system temp directory (\$TMPDIR and /tmp; RM_SAFE_TEMP_DIRS
+		  replaces that list) or already in the Trash.
 
 		Trash location: $base_dir
 		  Files: $file_dir
@@ -1477,6 +1568,11 @@ main() {
 			continue
 		fi
 
+		if delete_zone "$item"; then
+			delete_outright "$item" || exit_code=1
+			continue
+		fi
+
 		# Handle directories atomically
 		if [[ -d $item && ! -L $item && "$(opt_get recursive)" == true ]]; then
 			verbose "Atomically moving directory to trash: $item"
@@ -1491,6 +1587,14 @@ main() {
 		fi
 	done
 
+	# The rm shim sets RM_SAFE_NOTICE=1 so a script that ran rm expecting deletion learns
+	# what went to the Trash instead. Items deleted outright are not listed.
+	if [[ ${RM_SAFE_NOTICE:-} == 1 ]] && ((${#TRASHED_ITEMS[@]} > 0)); then
+		local shown=${TRASHED_ITEMS[0]} i
+		for ((i = 1; i < ${#TRASHED_ITEMS[@]} && i < 3; i++)); do shown+=", ${TRASHED_ITEMS[i]}"; done
+		((${#TRASHED_ITEMS[@]} <= 3)) || shown+=" and $((${#TRASHED_ITEMS[@]} - 3)) more"
+		echo "rm override: moved to the Trash instead of deleting: $shown. Restore with rm-safe --undo; delete permanently with OBLITERATE=1 rm." >&2
+	fi
 	exit $exit_code
 }
 

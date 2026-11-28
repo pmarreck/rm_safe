@@ -11,6 +11,7 @@ guidance for macOS, common Linux sudoers setups, and NixOS.
 Features
 - Moves files/directories to OS trash (XDG trash on Linux, Finder Trash on macOS).
 - Moves verified-empty directories invoked through `rmdir` to Trash too.
+- Deletes outright, without logging, anything strictly inside the system temp directory (`$TMPDIR` and `/tmp`; `RM_SAFE_TEMP_DIRS`, colon-separated, replaces that list) or already in the Trash. Temporary files are disposable, and removing a Trash entry means it; its `.trashinfo` record goes with it. Directories still need `-r`, a symlink is removed without its target, and the check uses the real parent directory, so `..` and symlinked parents cannot move a path into or out of a zone.
 - Converts a restricted terminal `find -delete` expression into safe Trash moves.
 - Requires explicit confirmation before `truncate` shrinks an existing file.
 - Requires explicit confirmation before `dd` writes to an existing `of=` target.
@@ -90,7 +91,7 @@ specific implementation for `rm`, `rmdir`, and the tests.
 Files
 - `bin/rm-safe.bash` — universal bash implementation; works on macOS bash 3.2 and Linux with no extra dependencies.
 - `bin/rm-safe` — faster LuaJIT implementation; used automatically when any luajit is available (no Lua rocks required).
-- `bin/rm` — wrapper shim: dispatches `RM_SAFE_BIN` override → luajit → bash fallback; if neither safe implementation is available, it refuses the operation rather than call system rm. After moving files to the Trash it says so on stderr, naming them, so a script that expected deletion finds out. `rm --obliterate ARGS…` passes the remaining arguments to the system rm (`REAL_RM`, else `/run/current-system/sw/bin/rm` on NixOS, else `/bin/rm`) and refuses when that rm is missing or is the shim itself.
+- `bin/rm` — wrapper shim: dispatches `RM_SAFE_BIN` override → luajit → bash fallback; if neither safe implementation is available, it refuses the operation rather than call system rm. After moving files to the Trash it says so on stderr, naming them, so a script that expected deletion finds out. `OBLITERATE=1 rm ARGS…` passes the arguments to the system rm (`REAL_RM`, else `/run/current-system/sw/bin/rm` on NixOS, else `/bin/rm`) and refuses when that rm is missing or is the shim itself. GNU rm ignores the variable, so the same command still deletes where a Nix shell puts it first. Set it per command; exporting it disables the Trash for every later rm.
 - `bin/rmdir` — wrapper shim: verifies directories are empty, then dispatches to `rm-safe -r`; it refuses a system-rmdir fallback so a partial install cannot delete permanently.
 - `bin/find` — wrapper shim: passes ordinary searches to real find; rewrites the accepted terminal `-delete` form into NUL-delimited safe Trash moves and reports any failed deletion.
 - `bin/truncate` — wrapper shim: forecasts shrinking existing regular files and requires `--confirm`; it then delegates unchanged to real `truncate` with that private switch removed.
@@ -175,7 +176,7 @@ Concurrency
 - The bash fallback uses noclobber (`O_EXCL`) for reservations and GNU `mv -n -T` (`RENAME_NOREPLACE`) for moves. Without GNU `mv` it uses `ln`/`ln -s` (fail with `EEXIST`) for files and symlinks and plain `mv` for directories, which cannot destroy data but can nest an item inside an empty directory that appears in the instant before the rename. The luajit implementation has no such gap.
 
 Cautions
-- Log-rotate/cleanup scripts that expect permanent deletion will move files to trash when the shim is first in PATH; the shim's stderr notice says so. Scripts that intend permanent deletion should use `rm --obliterate`, or better, avoid temporary files they must delete.
+- Log-rotate/cleanup scripts that expect permanent deletion will move files to trash when the shim is first in PATH; the shim's stderr notice says so. Files in the system temp directory are deleted outright; elsewhere, scripts that intend permanent deletion can use `OBLITERATE=1 rm`, or better, avoid files they must delete.
 - The `rm` and `rmdir` shadows fail closed if no safe implementation is available. Repair the installation rather than expecting a system-command fallback.
 - The `rmdir` shadow checks emptiness before moving a directory. Coordinate concurrent writers around that check; a filesystem cannot atomically test that a directory is empty and rename it into Trash.
 - The `find` shadow rejects `-delete` expressions outside its documented subset before real find runs. A concurrent writer can still change a selected path between traversal and its safe move.
