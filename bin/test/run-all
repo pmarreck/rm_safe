@@ -106,11 +106,6 @@ fi
 # shim tests run once (implementation-agnostic)
 if [[ -n $WANT_LANE ]]; then
 	: # narrowed to one lane; shim test is impl-agnostic, skip it
-elif [[ -n ${RM_SAFE_SKIP_SHIM_TEST:-} ]]; then
-	# The shim test drives bash -c / fake interpreters and assumes a full
-	# environment (bash + rm on standard paths) the nix build sandbox lacks.
-	# It runs locally and in `nix develop`; skipped only in the sealed check.
-	echo; echo "########## rm_override_test (shim) — SKIPPED (RM_SAFE_SKIP_SHIM_TEST) ##########"
 else
 	echo; echo "########## rm_override_test (shim) ##########"
 	lanes_run+=1

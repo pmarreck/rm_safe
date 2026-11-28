@@ -48,9 +48,13 @@ resolve_real_find() {
 	fi
 	# Prefer system locations over a generic PATH walk. Another safety wrapper
 	# can have a distinct pathname, so merely excluding this file cannot prove a
-	# later `find` candidate is the underlying tool.
-	for candidate in /run/current-system/sw/bin/find /usr/bin/find /bin/find; do
-		if [[ -x $candidate ]] && ! is_self "$candidate"; then
+	# later `find` candidate is the underlying tool. RM_SAFE_SYSTEM_BIN_DIRS
+	# (colon-separated) replaces the standard list.
+	local dirs dir
+	IFS=: read -r -a dirs <<<"${RM_SAFE_SYSTEM_BIN_DIRS:-/run/current-system/sw/bin:/usr/bin:/bin}"
+	for dir in "${dirs[@]}"; do
+		candidate=$dir/find
+		if [[ -n $dir && -x $candidate && ! -d $candidate ]] && ! is_self "$candidate"; then
 			printf '%s' "$candidate"
 			return 0
 		fi

@@ -23,9 +23,15 @@ trap '"$REAL_RM" -rf "$test_dir"' EXIT
 mkdir -p "$test_dir/temp-zone"
 export RM_SAFE_TEMP_DIRS="$test_dir/temp-zone"
 
-# PATH must still contain bash/dirname/etc for the shim's shebang; avoid rm-safe presence
-PATH_SAFE="/usr/local/bin:/usr/bin:/bin"
-[[ -d /run/current-system/sw/bin ]] && PATH_SAFE="/run/current-system/sw/bin:$PATH_SAFE"
+# PATH must still contain bash/dirname/etc for the shim's shebang; avoid rm-safe presence.
+# The Nix build sandbox has none of the system directories, so the check passes its own
+# shim-free PATH in RM_SAFE_TEST_SYSTEM_PATH.
+if [[ -n ${RM_SAFE_TEST_SYSTEM_PATH:-} ]]; then
+	PATH_SAFE=$RM_SAFE_TEST_SYSTEM_PATH
+else
+	PATH_SAFE="/usr/local/bin:/usr/bin:/bin"
+	[[ -d /run/current-system/sw/bin ]] && PATH_SAFE="/run/current-system/sw/bin:$PATH_SAFE"
+fi
 
 # A bin dir with a FAKE luajit, so the shim's luajit fast-path fires regardless
 # of whether this machine actually has luajit installed.
@@ -47,6 +53,14 @@ for _c in bash dirname find truncate dd stat; do
 	[[ -n $_p ]] && ln -sf -- "$_p" "$NO_LUAJIT_DIR/$_c"
 done
 NO_LUAJIT_PATH="$NO_LUAJIT_DIR"
+
+# Without REAL_FIND, the find and rmdir shadows take find from the standard system
+# directories. Those differ by host and the Nix build sandbox has none, so the suite
+# supplies its own: a directory holding only the underlying find.
+SYSTEM_BIN_DIR="$test_dir/system-bin"
+mkdir -p "$SYSTEM_BIN_DIR"
+ln -sf -- "$(PATH="$PATH_SAFE" type -P find)" "$SYSTEM_BIN_DIR/find"
+export RM_SAFE_SYSTEM_BIN_DIRS="$test_dir/no-such-dir:$SYSTEM_BIN_DIR"
 
 # helper: run command, capture stdout/stderr, exit status
 run_cmd() {
@@ -262,7 +276,7 @@ find_keep="$find_work/keep"
 mkdir -p "$find_work" "$find_xdg"
 printf 'trash me\n' >"$find_purge"
 printf 'keep me\n' >"$find_keep"
-real_find=$(type -P find)
+real_find=$(PATH="$PATH_SAFE" type -P find)
 XDG_DATA_HOME="$find_xdg" RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
 	RM_SAFE_QUIET=1 REAL_FIND="$real_find" PATH="$PATH_SAFE" \
 	"$FIND_SHIM" "$find_work" -type f -name 'purge*' -delete \
@@ -381,11 +395,51 @@ else
 	((fails++))
 fi
 
+# Test 15b: with no find in the system directories and no override, both shadows refuse
+# rather than walk PATH, and nothing is deleted.
+((tests++))
+find_none="$test_dir/find none"
+mkdir -p "$find_none/empty-dir" "$test_dir/no-system-bin"
+# A regression that deleted anyway must not reach the developer's Trash.
+REAL_FIND= RM_SAFE_SYSTEM_BIN_DIRS="$test_dir/no-system-bin" XDG_DATA_HOME="$test_dir/find-none-xdg" \
+	PATH="$REPO_ROOT/bin:$NO_LUAJIT_PATH" \
+	"$FIND_SHIM" "$find_none" -type d -name empty-dir -delete >/dev/null 2>"$test_dir/find-none-err.txt"
+find_none_rc=$?
+REAL_FIND= RM_SAFE_SYSTEM_BIN_DIRS="$test_dir/no-system-bin" XDG_DATA_HOME="$test_dir/find-none-xdg" \
+	RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
+	PATH="$NO_LUAJIT_PATH" "$RMDIR_SHIM" "$find_none/empty-dir" >/dev/null 2>"$test_dir/rmdir-none-err.txt"
+rmdir_none_rc=$?
+if [[ $find_none_rc -ne 0 && $rmdir_none_rc -ne 0 && -d "$find_none/empty-dir" ]] &&
+	grep -q 'real find is unavailable' "$test_dir/find-none-err.txt" && grep -q 'find is unavailable' "$test_dir/rmdir-none-err.txt"; then
+	echo "✓ find and rmdir shadows refuse when no system find exists"
+else
+	echo "✗ find/rmdir without a system find (find rc=$find_none_rc, rmdir rc=$rmdir_none_rc)" >&2
+	((fails++))
+fi
+
+# Test 15c: the default system directories, where this host has them. Without any, the
+# shadow must refuse (the Nix build sandbox); with one, an ordinary search works.
+((tests++))
+default_find=""
+for candidate in /run/current-system/sw/bin/find /usr/bin/find /bin/find; do
+	[[ -x $candidate ]] && { default_find=$candidate; break; }
+done
+env -u RM_SAFE_SYSTEM_BIN_DIRS REAL_FIND= PATH="$REPO_ROOT/bin:$NO_LUAJIT_PATH" \
+	"$FIND_SHIM" "$find_resolver" -type f -print >"$test_dir/find-default-out.txt" 2>"$test_dir/find-default-err.txt"
+find_default_rc=$?
+if [[ -n $default_find && $find_default_rc -eq 0 && $(cat "$test_dir/find-default-out.txt") == "$find_resolver/keep" ]] ||
+	{ [[ -z $default_find && $find_default_rc -ne 0 ]] && grep -q 'real find is unavailable' "$test_dir/find-default-err.txt"; }; then
+	echo "✓ find shadow uses the default system directories (found '${default_find:-none}')"
+else
+	echo "✗ find shadow default system directories (found '${default_find:-none}', rc=$find_default_rc)" >&2
+	((fails++))
+fi
+
 # Test 16: a shrinking resize reports its loss and needs --confirm.
 ((tests++))
 truncate_target="$test_dir/truncate target"
 printf '0123456789' >"$truncate_target"
-real_truncate=$(type -P truncate)
+real_truncate=$(PATH="$PATH_SAFE" type -P truncate)
 REAL_TRUNCATE="$real_truncate" "$TRUNCATE_SHIM" -s 4 "$truncate_target" \
 	>"$test_dir/truncate-out.txt" 2>"$test_dir/truncate-err.txt"
 truncate_guard_rc=$?

@@ -72,7 +72,10 @@ To prevent one command shadow from selecting another as its real executable,
 the shim resolves `REAL_FIND`, `gfind`, or a system `find` path. The package
 sets `REAL_FIND` automatically. A nonstandard manual installation should set
 `REAL_FIND` to the underlying executable; the shim refuses an unproved generic
-`PATH` candidate rather than risk a wrapper loop.
+`PATH` candidate rather than risk a wrapper loop. The system directories are
+`/run/current-system/sw/bin`, `/usr/bin` and `/bin`;
+`RM_SAFE_SYSTEM_BIN_DIRS` (colon-separated) replaces that list for the `find`
+and `rmdir` shadows.
 
 ### Optional upgrades
 

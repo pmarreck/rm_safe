@@ -88,11 +88,15 @@ skip_test() {
 	((skips++))
 }
 
+# Hide the named commands from a PATH without hiding their neighbors. A directory that
+# holds one of them is replaced by a symlink farm of its other entries: dropping the whole
+# directory would also drop, for example, coreutils on NixOS, where nearly every system
+# command shares /run/current-system/sw/bin.
 path_without_commands() {
 	local input_path=$1
 	shift
 	local filtered=""
-	local part cmd skip_part
+	local part cmd skip_part farm entries
 	IFS=: read -r -a parts <<<"$input_path"
 	for part in "${parts[@]}"; do
 		[[ -z $part ]] && continue
@@ -103,7 +107,13 @@ path_without_commands() {
 				break
 			fi
 		done
-		[[ $skip_part == true ]] && continue
+		if [[ $skip_part == true ]]; then
+			farm=$(mktemp -d "$TEST_DIR/path-mask.XXXXXX") || return 1
+			entries=("$part"/*)
+			[[ -e ${entries[0]} || -L ${entries[0]} ]] && ln -s -- "${entries[@]}" "$farm/"
+			for cmd in "$@"; do "$REAL_RM" -f -- "$farm/$cmd"; done
+			part=$farm
+		fi
 		if [[ -z $filtered ]]; then
 			filtered=$part
 		else

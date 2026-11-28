@@ -37,11 +37,9 @@
 
         testDeps = runtimeDeps ++ [ pkgs.bashInteractive pkgs.expect pkgs.coreutils ];
 
-        # checkDeps omits gum/fzf so the suite skips the pty-driven picker tests
-        # (gum/fzf drive a pty via expect which is flaky/broken in the headless
-        # nix sandbox).  The core undo/restore parity tests still run.
-        # gum/fzf remain in testDeps so the devShell gets them for local testing.
-        checkDeps = lib.filter (d: d != pkgs.gum && d != pkgs.fzf) testDeps;
+        # The check runs everything the devShell does, including the pty-driven
+        # gum/fzf picker tests.
+        checkDeps = testDeps;
       in {
         packages = rec {
           rm-safe = pkgs.stdenv.mkDerivation {
@@ -117,9 +115,9 @@
             # rewritten to absolute store paths before they can run.
             patchShebangs bin
             export HOME=$TMPDIR
-            # Sealed sandbox lacks the full env the shim test needs; it runs
-            # locally and in `nix develop`. The 3 parity lanes still run here.
-            export RM_SAFE_SKIP_SHIM_TEST=1
+            # The sandbox has no system bin directories; its own PATH holds only
+            # the check's dependencies, so it stands in for them in the shim test.
+            export RM_SAFE_TEST_SYSTEM_PATH=$PATH
             bin/test/run-all
             touch $out
           '';
