@@ -210,6 +210,42 @@ else
 	((fails++))
 fi
 
+# --log=N prints only the N newest entries, newest first, and reads only those fragments: an older
+# fragment that is a FIFO would block forever if it were opened.
+reset_trash
+((tests++))
+for name in first second third; do printf '%s\n' "$name" > "$WORK_DIR/log-$name"; run_cmd "$WORK_DIR/log-$name"; done
+mkfifo "$LOG_DIR/0000000000000000000-0000-0-oldest-fifo"
+run_cmd_env() { local out err rc; capture timeout 20 env HOME="$HOME_DIR" XDG_DATA_HOME="$XDG_DIR" PATH="$PATH_BASE" "$@"; RM_OUT=$out RM_ERR=$err RM_RC=$rc; }
+run_cmd_env rm-safe --log=2; out=$RM_OUT err=$RM_ERR rc=$RM_RC
+log_lines=$(printf '%s\n' "$out" | grep -c .)
+first_line=$(printf '%s\n' "$out" | sed -n 1p) second_line=$(printf '%s\n' "$out" | sed -n 2p)
+if [[ $rc -eq 0 && $log_lines -eq 2 && $first_line == *"$WORK_DIR/log-third"* && $second_line == *"$WORK_DIR/log-second"* ]]; then
+	echo "OK --log=N prints only the N newest entries"
+else
+	printf 'FAIL --log=2 printed (rc=%s): %s / %s\n' "$rc" "$out" "$err" >&2
+	((fails++))
+fi
+"$REAL_RM" -f -- "$LOG_DIR/0000000000000000000-0000-0-oldest-fifo"
+# A plain --log counts the entries first and refuses to print more than the limit.
+((tests++))
+run_cmd_env RM_SAFE_LOG_LIMIT=2 rm-safe --log
+over_rc=$RM_RC over_out=$RM_OUT over_err=$RM_ERR
+run_cmd_env RM_SAFE_LOG_LIMIT=3 rm-safe --log; out=$RM_OUT rc=$RM_RC
+if [[ $over_rc -eq 1 && -z $over_out && $over_err == *'3 entries'*'--log=N'* && $rc -eq 0 && $(printf '%s\n' "$out" | grep -c .) -eq 3 ]]; then
+	echo "OK --log refuses a log larger than its limit"
+else
+	printf 'FAIL --log limit (rc=%s, at-limit rc=%s): %s\n' "$over_rc" "$rc" "$over_err" >&2
+	((fails++))
+fi
+((tests++))
+bad_counts=0
+for count in 0 -1 x 2x ''; do
+	run_cmd "--log=$count"
+	if [[ $RM_RC -ne 1 || $RM_ERR != *'--log=N'* ]]; then bad_counts=$((bad_counts + 1)); printf 'FAIL --log=%s was accepted (rc=%s)\n' "$count" "$RM_RC" >&2; fi
+done
+if ((bad_counts == 0)); then echo "OK --log=N rejects counts that are not positive whole numbers"; else ((fails++)); fi
+
 # Test 1: --undo restores last TRASH_MANUAL and logs TRASH_RESTORE
 reset_trash
 ((tests++))

@@ -354,6 +354,23 @@ reverse_log_lines() {
 		| xargs -0 cat 2>/dev/null
 }
 
+# The newest LIMIT fragments' lines, newest first, without reading the rest.
+newest_log_lines() {
+	[[ -z $LOG_DIR || ! -d $LOG_DIR ]] && return 1
+	local limit=$1 sorter name count=0
+	sorter=$(type -P gsort || type -P sort) || return 1
+	while IFS= read -r -d '' name; do
+		cat -- "$name" 2>/dev/null || continue
+		count=$((count + 1))
+		((count < limit)) || break
+	done < <("$GFIND" "$LOG_DIR" -mindepth 1 -maxdepth 1 -type f -print0 2>/dev/null | "$sorter" -zr)
+	return 0
+}
+
+count_log_fragments() {
+	"$GFIND" "$LOG_DIR" -mindepth 1 -maxdepth 1 -type f -print0 2>/dev/null | tr -cd '\0' | wc -c | tr -d '[:space:]'
+}
+
 strip_ansi() {
 	local text=$1
 	printf '%s' "$text" | sed $'s/\x1B\\[[0-9;]*[[:alpha:]]//g'
@@ -1015,7 +1032,7 @@ show_help() {
 		  rm-safe [OPTIONS] FILE...
 		  rm-safe --undo [-N]
 		  rm-safe --undo-picker [-N]
-		  rm-safe --log
+		  rm-safe --log[=N]
 
 		Options:
 		  -f, --force        Override protection prompts
@@ -1027,7 +1044,7 @@ show_help() {
 		  --test             Run integrated test suite
 		  --undo             Restore the most recent TRASH_MANUAL entry
 		  --undo-picker      Pick a TRASH_MANUAL entry to restore (uses gum or fzf)
-		  --log              Print the Trash action log, newest first
+		  --log[=N]          Print the Trash action log, newest first; =N stops after the N newest
 
 		Undo offsets:
 		  Pass a negative number like -2 to restore the 2nd most recent
@@ -1304,10 +1321,24 @@ run_tests() {
 main() {
 	local undo_mode=""
 	local undo_offset_arg=""
-	if [[ "${1:-}" == --log ]]; then
+	if [[ "${1:-}" == --log || "${1:-}" == --log=* ]]; then
 		[[ $# == 1 ]] || { printf '%s\n' 'rm-safe: --log does not accept operands' >&2; exit 1; }
+		local log_limit=""
+		if [[ $1 == --log=* ]]; then
+			log_limit=${1#--log=}
+			[[ $log_limit =~ ^[1-9][0-9]*$ ]] || { printf '%s\n' 'rm-safe: --log=N needs a positive whole number' >&2; exit 1; }
+		fi
 		LOG_DIR="$(get_trash_base)/rm-safe-log"
-		[[ ! -d "$LOG_DIR" ]] || reverse_log_lines
+		[[ -d "$LOG_DIR" ]] || exit 0
+		if [[ -z $log_limit ]]; then
+			local entries most=${RM_SAFE_LOG_LIMIT:-10000}
+			entries=$(count_log_fragments)
+			if ((entries > most)); then
+				printf 'rm-safe: the Trash log has %s entries, more than the %s a plain --log prints; use --log=N for the newest N\n' "$entries" "$most" >&2
+				exit 1
+			fi
+		fi
+		if [[ -n $log_limit ]]; then newest_log_lines "$log_limit"; else reverse_log_lines; fi
 		exit "$?"
 	fi
 

@@ -17,7 +17,7 @@ Features
 - Refuses to touch protected locations (`/`, `/etc`, `/nix/store`, etc.).
 - Works with sudo via a wrapper, not shell aliases.
 - Restores manual trash entries with `--undo` or `--undo-picker` (gum or fzf).
-- Prints the existing Trash action log, newest first, with `--log`.
+- Prints the Trash action log, newest first, with `--log`, or only the newest N entries with `--log=N`. A plain `--log` refuses a log of more than 10,000 entries (`RM_SAFE_LOG_LIMIT` changes the limit).
 - Built-in test suite: `bin/rm-safe --test`.
 
 ## Quick install (no dependencies)

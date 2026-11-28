@@ -788,6 +788,21 @@ local function reverse_log_lines(_)
 	return lines
 end
 
+-- Newest-first log lines, reading one fragment at a time so a caller can stop early. A Trash can
+-- hold hundreds of thousands of fragments; reading all of them first made --log and --undo stall.
+local function each_log_line()
+	local names = list_log_fragments()
+	table.sort(names, function(a, b) return a > b end)
+	return coroutine.wrap(function()
+		for _, name in ipairs(names) do
+			local data = read_file(path_join(LOG_DIR, name))
+			if data then
+				for line in data:gmatch("([^\n]+)") do coroutine.yield(line) end
+			end
+		end
+	end)
+end
+
 local function manual_trash_action()
 	if os.getenv("TEST_MODE") == "true" then
 		return "TEST_TRASH_MANUAL"
@@ -813,12 +828,8 @@ local function get_trash_manual_entry(offset, action_name)
 	if LOG_DIR == "" then
 		return nil
 	end
-	local lines = reverse_log_lines(LOG_DIR)
-	if not lines then
-		return nil
-	end
 	local count = 0
-	for _, line in ipairs(lines) do
+	for line in each_log_line() do
 		local f = parse_log_line(line)
 		if f[3] == action_name then
 			count = count + 1
@@ -1310,7 +1321,7 @@ Usage:
   rm-safe [OPTIONS] FILE...
   rm-safe --undo [-N]
   rm-safe --undo-picker [-N]
-  rm-safe --log
+  rm-safe --log[=N]
 
 Options:
   -f, --force        Override protection prompts
@@ -1322,7 +1333,7 @@ Options:
   --test             Run integrated test suite
   --undo             Restore the most recent TRASH_MANUAL entry
   --undo-picker      Pick a TRASH_MANUAL entry to restore (uses gum or fzf)
-  --log              Print the Trash action log, newest first
+  --log[=N]          Print the Trash action log, newest first; =N stops after the N newest
 
 Undo offsets:
   Pass a negative number like -2 to restore the 2nd most recent
@@ -1366,15 +1377,36 @@ for i = 1, #arg do
 	args[#args + 1] = arg[i]
 end
 
-if args[1] == "--log" then
+if args[1] == "--log" or args[1]:match("^%-%-log=") then
 	if #args ~= 1 then
 		stderr_write("rm-safe: --log does not accept operands\n")
 		exit_with(1)
 	end
+	local limit = nil
+	if args[1] ~= "--log" then
+		limit = tonumber(args[1]:match("^%-%-log=([1-9]%d*)$"))
+		if not limit then
+			stderr_write("rm-safe: --log=N needs a positive whole number\n")
+			exit_with(1)
+		end
+	end
 	local base = get_trash_base()
 	if not base then exit_with(1) end
 	LOG_DIR = path_join(base, "rm-safe-log")
-	for _, line in ipairs(reverse_log_lines() or {}) do io.write(line, "\n") end
+	if not limit then
+		local most = tonumber(os.getenv("RM_SAFE_LOG_LIMIT") or "") or 10000
+		local entries = #list_log_fragments()
+		if entries > most then
+			stderr_write(string.format("rm-safe: the Trash log has %d entries, more than the %d a plain --log prints; use --log=N for the newest N\n", entries, most))
+			exit_with(1)
+		end
+	end
+	local printed = 0
+	for line in each_log_line() do
+		io.write(line, "\n")
+		printed = printed + 1
+		if limit and printed >= limit then break end
+	end
 	exit_with(0)
 end
 
