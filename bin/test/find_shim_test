@@ -1,0 +1,293 @@
+#!/usr/bin/env bash
+
+# Test the rmdir and find shadows: empty directories go to the Trash, -delete maps onto the
+# safe per-path action or is refused, and the system find is found without re-entering the shadow.
+
+SHIM_TEST_NAME=find-shim-test
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shim_test_lib.bash"
+
+# Test 6: rmdir shadow moves an empty directory to Trash without deleting it.
+((tests++))
+rmdir_empty="$test_dir/rmdir empty"
+rmdir_xdg="$test_dir/rmdir-xdg"
+mkdir -p "$rmdir_empty" "$rmdir_xdg"
+XDG_DATA_HOME="$rmdir_xdg" RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
+	RM_SAFE_QUIET=1 PATH="$PATH_SAFE" "$RMDIR_SHIM" "$rmdir_empty" \
+	>"$test_dir/rmdir-out.txt" 2>"$test_dir/rmdir-err.txt"
+if [[ ! -e "$rmdir_empty" && -d "$rmdir_xdg/Trash/files/rmdir empty" ]]; then
+	echo "✓ rmdir shadow moves an empty directory to Trash"
+else
+	echo "✗ rmdir shadow did not move an empty directory to Trash" >&2
+	((fails++))
+fi
+
+# Test 7: rmdir must retain its non-recursive boundary for non-empty directories.
+((tests++))
+rmdir_nonempty="$test_dir/rmdir nonempty"
+mkdir -p "$rmdir_nonempty"
+printf 'keep\n' >"$rmdir_nonempty/child"
+XDG_DATA_HOME="$rmdir_xdg" RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
+	RM_SAFE_QUIET=1 PATH="$PATH_SAFE" "$RMDIR_SHIM" "$rmdir_nonempty" \
+	>"$test_dir/rmdir-nonempty-out.txt" 2>"$test_dir/rmdir-nonempty-err.txt"
+rmdir_nonempty_rc=$?
+if [[ $rmdir_nonempty_rc -ne 0 && -f "$rmdir_nonempty/child" \
+	&& ! -e "$rmdir_xdg/Trash/files/rmdir nonempty" \
+	&& $(grep -c "Directory not empty" "$test_dir/rmdir-nonempty-err.txt") -eq 1 ]]; then
+	echo "✓ rmdir shadow rejects a non-empty directory"
+else
+	echo "✗ rmdir shadow accepted a non-empty directory" >&2
+	((fails++))
+fi
+
+# Test 8: a partial install must refuse rather than fall back to system rmdir.
+((tests++))
+isolated_rmdir_dir="$test_dir/rmdir-isolated"
+isolated_rmdir="$isolated_rmdir_dir/rmdir"
+rmdir_no_safe="$test_dir/rmdir no safe"
+mkdir -p "$isolated_rmdir_dir"
+cp "$RMDIR_SHIM" "$isolated_rmdir"
+chmod +x "$isolated_rmdir"
+mkdir -p "$rmdir_no_safe"
+TMPDIR="$test_dir" PATH="$NO_LUAJIT_PATH" "$isolated_rmdir" "$rmdir_no_safe" \
+	>"$test_dir/rmdir-no-safe-out.txt" 2>"$test_dir/rmdir-no-safe-err.txt"
+rmdir_no_safe_rc=$?
+if [[ $rmdir_no_safe_rc -ne 0 && -d "$rmdir_no_safe" \
+	&& $(grep -c "refusing to permanently delete" "$test_dir/rmdir-no-safe-err.txt") -eq 1 ]]; then
+	echo "✓ rmdir shadow refuses a permanent-deletion fallback"
+else
+	echo "✗ rmdir shadow fell back to permanent deletion" >&2
+	((fails++))
+fi
+
+# Test 9: inherited shell functions must not replace rmdir's find executable.
+((tests++))
+hostile_find_env="$test_dir/hostile-find.bashenv"
+hostile_rmdir_safe="$test_dir/hostile-rmdir-safe"
+rmdir_hostile="$test_dir/rmdir hostile find"
+cat >"$hostile_find_env" <<'EOF'
+find() { return 127; }
+EOF
+cat >"$hostile_rmdir_safe" <<'EOF'
+#!/bin/sh
+printf 'called\n' >"$TMPDIR/rmdir-hostile-called"
+EOF
+chmod +x "$hostile_rmdir_safe"
+mkdir -p "$rmdir_hostile"
+TMPDIR="$test_dir" BASH_ENV="$hostile_find_env" RM_SAFE_BIN="$hostile_rmdir_safe" \
+	PATH="$NO_LUAJIT_PATH" "$RMDIR_SHIM" "$rmdir_hostile" \
+	>"$test_dir/rmdir-hostile-out.txt" 2>"$test_dir/rmdir-hostile-err.txt"
+if [[ -f "$test_dir/rmdir-hostile-called" ]]; then
+	echo "✓ rmdir shadow ignores an inherited find function"
+else
+	echo "✗ rmdir shadow obeyed an inherited find function" >&2
+	((fails++))
+fi
+
+# Test 10: find shadow maps a terminal -delete onto the safe per-path action.
+((tests++))
+find_work="$test_dir/find work"
+find_xdg="$test_dir/find-xdg"
+find_purge="$find_work/purge
+file"
+find_keep="$find_work/keep"
+mkdir -p "$find_work" "$find_xdg"
+printf 'trash me\n' >"$find_purge"
+printf 'keep me\n' >"$find_keep"
+real_find=$(PATH="$PATH_SAFE" type -P find)
+XDG_DATA_HOME="$find_xdg" RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
+	RM_SAFE_QUIET=1 REAL_FIND="$real_find" PATH="$PATH_SAFE" \
+	"$FIND_SHIM" "$find_work" -type f -name 'purge*' -delete \
+	>"$test_dir/find-out.txt" 2>"$test_dir/find-err.txt"
+find_delete_rc=$?
+if [[ $find_delete_rc -eq 0 && ! -e "$find_purge" && -f "$find_keep" \
+	&& -f "$find_xdg/Trash/files/${find_purge##*/}" ]]; then
+	echo "✓ find shadow trashes a terminal -delete match"
+else
+	echo "✗ find shadow did not safely emulate a terminal -delete" >&2
+	((fails++))
+fi
+
+# Test 11: every unsupported -delete expression shape is rejected before real find runs.
+((tests++))
+find_complex="$test_dir/find complex"
+mkdir -p "$find_complex"
+printf 'keep\n' >"$find_complex/keep"
+find_reject_failures=0
+check_find_reject() {
+	local label=$1
+	shift
+	REAL_FIND="$real_find" PATH="$PATH_SAFE" "$FIND_SHIM" "$find_complex" "$@" \
+		>"$test_dir/find-reject-$label-out.txt" 2>"$test_dir/find-reject-$label-err.txt"
+	local rc=$?
+	if [[ $rc -eq 0 || ! -f "$find_complex/keep" \
+		|| $(grep -c "cannot safely emulate -delete" "$test_dir/find-reject-$label-err.txt") -ne 1 ]]; then
+		echo "✗ find shadow accepted $label" >&2
+		((find_reject_failures++))
+	fi
+}
+check_find_reject boolean-or -delete -o -print
+check_find_reject boolean-and -type f -a -delete
+check_find_reject boolean-not ! -name no-match -delete
+check_find_reject prune -prune -delete
+check_find_reject duplicate -delete -delete
+check_find_reject non-terminal -delete -type f
+check_find_reject unknown-primary -samefile "$find_complex/keep" -delete
+if [[ $find_reject_failures -eq 0 ]]; then
+	echo "✓ find shadow rejects all unsupported -delete expression shapes"
+else
+	echo "✗ find shadow accepted an unsupported -delete expression shape" >&2
+	((fails++))
+fi
+
+# Test 12: an undeletable matched directory makes the whole find command fail.
+((tests++))
+find_dirs="$test_dir/find dirs"
+find_empty_dir="$find_dirs/empty"
+find_nonempty_dir="$find_dirs/nonempty"
+mkdir -p "$find_empty_dir" "$find_nonempty_dir"
+printf 'keep\n' >"$find_nonempty_dir/child"
+XDG_DATA_HOME="$find_xdg" RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
+	RM_SAFE_QUIET=1 REAL_FIND="$real_find" PATH="$PATH_SAFE" \
+	"$FIND_SHIM" "$find_dirs" -type d -delete \
+	>"$test_dir/find-dirs-out.txt" 2>"$test_dir/find-dirs-err.txt"
+find_dirs_rc=$?
+if [[ $find_dirs_rc -ne 0 && ! -e "$find_empty_dir" \
+	&& -f "$find_nonempty_dir/child" \
+	&& -d "$find_xdg/Trash/files/empty" ]]; then
+	echo "✓ find shadow reports a failed safe deletion"
+else
+	echo "✗ find shadow hid a failed safe deletion" >&2
+	((fails++))
+fi
+
+# Test 13: a search without -delete is delegated to real find unchanged.
+((tests++))
+find_passthrough="$test_dir/find passthrough"
+mkdir -p "$find_passthrough"
+printf 'keep\n' >"$find_passthrough/keep"
+REAL_FIND="$real_find" PATH="$PATH_SAFE" "$FIND_SHIM" "$find_passthrough" -type f -print \
+	>"$test_dir/find-passthrough-out.txt" 2>"$test_dir/find-passthrough-err.txt"
+find_passthrough_rc=$?
+find_passthrough_out=$(cat "$test_dir/find-passthrough-out.txt")
+if [[ $find_passthrough_rc -eq 0 && $find_passthrough_out == "$find_passthrough/keep" \
+	&& -f "$find_passthrough/keep" ]]; then
+	echo "✓ find shadow delegates ordinary searches unchanged"
+else
+	echo "✗ find shadow changed an ordinary search" >&2
+	((fails++))
+fi
+
+# Test 14: a literal -delete used as a predicate argument is not an action.
+((tests++))
+find_argument="$test_dir/find argument"
+mkdir -p "$find_argument"
+printf 'pattern\n' >"$find_argument/-delete"
+printf 'must survive\n' >"$find_argument/-depth"
+REAL_FIND="$real_find" PATH="$PATH_SAFE" "$FIND_SHIM" "$find_argument" -name -delete \
+	>"$test_dir/find-argument-out.txt" 2>"$test_dir/find-argument-err.txt"
+find_argument_rc=$?
+find_argument_out=$(cat "$test_dir/find-argument-out.txt")
+if [[ $find_argument_rc -eq 0 && $find_argument_out == "$find_argument/-delete" \
+	&& -f "$find_argument/-delete" && -f "$find_argument/-depth" ]]; then
+	echo "✓ find shadow does not mistake a predicate argument for -delete"
+else
+	echo "✗ find shadow mistook a predicate argument for -delete" >&2
+	((fails++))
+fi
+
+# Test 15: without REAL_FIND, the system real find supplies an ordinary search.
+((tests++))
+find_resolver="$test_dir/find resolver"
+mkdir -p "$find_resolver"
+printf 'keep\n' >"$find_resolver/keep"
+REAL_FIND= PATH="$REPO_ROOT/bin:$NO_LUAJIT_PATH" "$FIND_SHIM" "$find_resolver" -type f -print \
+	>"$test_dir/find-resolver-out.txt" 2>"$test_dir/find-resolver-err.txt"
+find_resolver_rc=$?
+find_resolver_out=$(cat "$test_dir/find-resolver-out.txt")
+if [[ $find_resolver_rc -eq 0 && $find_resolver_out == "$find_resolver/keep" \
+	&& -f "$find_resolver/keep" ]]; then
+	echo "✓ find shadow resolves a system real find without an override"
+else
+	echo "✗ find shadow failed to resolve a system real find" >&2
+	((fails++))
+fi
+
+# Test 15b: with no find in the system directories and no override, both shadows refuse
+# rather than walk PATH, and nothing is deleted.
+((tests++))
+find_none="$test_dir/find none"
+mkdir -p "$find_none/empty-dir" "$test_dir/no-system-bin"
+# A regression that deleted anyway must not reach the developer's Trash.
+REAL_FIND= RM_SAFE_SYSTEM_BIN_DIRS="$test_dir/no-system-bin" XDG_DATA_HOME="$test_dir/find-none-xdg" \
+	PATH="$REPO_ROOT/bin:$NO_LUAJIT_PATH" \
+	"$FIND_SHIM" "$find_none" -type d -name empty-dir -delete >/dev/null 2>"$test_dir/find-none-err.txt"
+find_none_rc=$?
+REAL_FIND= RM_SAFE_SYSTEM_BIN_DIRS="$test_dir/no-system-bin" XDG_DATA_HOME="$test_dir/find-none-xdg" \
+	RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
+	PATH="$NO_LUAJIT_PATH" "$RMDIR_SHIM" "$find_none/empty-dir" >/dev/null 2>"$test_dir/rmdir-none-err.txt"
+rmdir_none_rc=$?
+if [[ $find_none_rc -ne 0 && $rmdir_none_rc -ne 0 && -d "$find_none/empty-dir" ]] &&
+	grep -q 'real find is unavailable' "$test_dir/find-none-err.txt" && grep -q 'find is unavailable' "$test_dir/rmdir-none-err.txt"; then
+	echo "✓ find and rmdir shadows refuse when no system find exists"
+else
+	echo "✗ find/rmdir without a system find (find rc=$find_none_rc, rmdir rc=$rmdir_none_rc)" >&2
+	((fails++))
+fi
+
+# Test 15c: the default system directories, where this host has them. Without any, the
+# shadow must refuse (the Nix build sandbox); with one, an ordinary search works.
+((tests++))
+default_find=""
+for candidate in /run/current-system/sw/bin/find /usr/bin/find /bin/find; do
+	[[ -x $candidate ]] && { default_find=$candidate; break; }
+done
+env -u RM_SAFE_SYSTEM_BIN_DIRS REAL_FIND= PATH="$REPO_ROOT/bin:$NO_LUAJIT_PATH" \
+	"$FIND_SHIM" "$find_resolver" -type f -print >"$test_dir/find-default-out.txt" 2>"$test_dir/find-default-err.txt"
+find_default_rc=$?
+if [[ -n $default_find && $find_default_rc -eq 0 && $(cat "$test_dir/find-default-out.txt") == "$find_resolver/keep" ]] ||
+	{ [[ -z $default_find && $find_default_rc -ne 0 ]] && grep -q 'real find is unavailable' "$test_dir/find-default-err.txt"; }; then
+	echo "✓ find shadow uses the default system directories (found '${default_find:-none}')"
+else
+	echo "✗ find shadow default system directories (found '${default_find:-none}', rc=$find_default_rc)" >&2
+	((fails++))
+fi
+
+# Test 29: a wrapped real find cannot re-enter this safety shadow.
+((tests++))
+find_reentry="$test_dir/find reentry"
+mkdir -p "$find_reentry"
+printf 'keep\n' >"$find_reentry/keep"
+RM_SAFE_FIND_ACTIVE=1 REAL_FIND="$real_find" PATH="$PATH_SAFE" "$FIND_SHIM" "$find_reentry" -type f -print \
+	>"$test_dir/find-reentry-out.txt" 2>"$test_dir/find-reentry-err.txt"
+find_reentry_rc=$?
+if [[ $find_reentry_rc -ne 0 \
+	&& $(grep -c "real find resolution re-entered the safety shadow" "$test_dir/find-reentry-err.txt") -eq 1 \
+	&& -f "$find_reentry/keep" ]]; then
+	echo "✓ find shadow refuses a re-entering real-find wrapper"
+else
+	echo "✗ find shadow allowed a re-entering real-find wrapper" >&2
+	((fails++))
+fi
+
+# Test 30: delegated real-find commands inherit the re-entry marker.
+((tests++))
+find_marker_probe="$test_dir/find-marker-probe"
+cat >"$find_marker_probe" <<'EOF'
+#!/bin/sh
+if [ "${RM_SAFE_FIND_ACTIVE:-}" = 1 ]; then
+	exit 73
+fi
+exit 0
+EOF
+chmod +x "$find_marker_probe"
+REAL_FIND="$find_marker_probe" PATH="$PATH_SAFE" "$FIND_SHIM" "$find_reentry" -type f -print \
+	>"$test_dir/find-marker-out.txt" 2>"$test_dir/find-marker-err.txt"
+find_marker_rc=$?
+if [[ $find_marker_rc -eq 73 && -f "$find_reentry/keep" ]]; then
+	echo "✓ find shadow marks delegated real-find commands against re-entry"
+else
+	echo "✗ find shadow did not mark delegated real-find commands" >&2
+	((fails++))
+fi
+
+shim_test_summary

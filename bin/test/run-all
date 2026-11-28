@@ -7,13 +7,22 @@
 
 set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SUITE="$REPO_ROOT/bin/test/rm-safe_test"
-OVERRIDE_SUITE="$REPO_ROOT/bin/test/rm_override_test"
+SUITE="$REPO_ROOT/bin/test/impl-suites"
+SHIM_SUITES="$REPO_ROOT/bin/test/shim-suites"
 FS_SHIM_SUITE="$REPO_ROOT/bin/test/fs_shim_test"
 LUAJIT_IMPL="$REPO_ROOT/bin/rm-safe"
 BASH_IMPL="$REPO_ROOT/bin/rm-safe.bash"
 
 WANT_LANE="${1:-}"; [[ $WANT_LANE == --lane ]] && WANT_LANE="${2:-}"
+
+# Every suite belongs to a runner (impl-suites, shim-suites, or fs_shim_test below), so a
+# new test file can never go silently unrun.
+for t in "$REPO_ROOT"/bin/test/*_test; do
+	[[ ${t##*/} == fs_shim_test ]] && continue
+	grep -qE 'rm_safe_test_lib\.bash|shim_test_lib\.bash' "$t" && continue
+	echo "run-all: ${t#"$REPO_ROOT"/} belongs to no runner; source rm_safe_test_lib.bash or shim_test_lib.bash" >&2
+	exit 1
+done
 
 WRAP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/rm-safe-lanes.XXXXXX")
 # The lane wrappers are deleted with the system rm, never a shim that would trash them.
@@ -116,9 +125,9 @@ if [[ -z $WANT_LANE || $WANT_LANE == bash32 ]]; then
 			{ printf '#!%s\n' "$B3"; tail -n +2 "$f"; } >"$f.bash32"
 			chmod +x "$f.bash32" && mv -f "$f.bash32" "$f"
 		done
-		echo; echo "########## rm_override_test (shims under bash 3.2: $B3) ##########"
+		echo; echo "########## shim suites (shims under bash 3.2: $B3) ##########"
 		lanes_run+=1
-		if ! RM_SAFE_TEST_SHIM_BASH=$B3 $TIMEOUT_CMD "$shim_copy/bin/test/rm_override_test"; then
+		if ! RM_SAFE_TEST_SHIM_BASH=$B3 $TIMEOUT_CMD "$shim_copy/bin/test/shim-suites"; then
 			lanes_failed+=1; echo ">>> shim tests under bash 3.2 FAILED" >&2
 		fi
 	else
@@ -139,9 +148,9 @@ fi
 if [[ -n $WANT_LANE ]]; then
 	: # narrowed to one lane; shim test is impl-agnostic, skip it
 else
-	echo; echo "########## rm_override_test (shim) ##########"
+	echo; echo "########## shim suites ##########"
 	lanes_run+=1
-	if ! $TIMEOUT_CMD "$OVERRIDE_SUITE"; then lanes_failed+=1; echo ">>> shim tests FAILED" >&2; fi
+	if ! $TIMEOUT_CMD "$SHIM_SUITES"; then lanes_failed+=1; echo ">>> shim tests FAILED" >&2; fi
 fi
 
 echo

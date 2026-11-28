@@ -19,8 +19,11 @@
 - bin/find: Shim that resolves an explicit, g-prefixed, or standard system find binary, refuses re-entry through another shadow, and transforms one terminal implicit-AND -delete expression into depth-first NUL-delimited paths consumed by the rm/rmdir shadows; reports any failed safe deletion.
 - bin/truncate: Shim that preflights existing regular-file sizes, forecasts byte loss from supported size forms, and requires `--confirm` for shrinking or unprovable resize requests.
 - bin/dd: Shim that preflights existing `of=` targets, reports target type and requested transfer bounds, and requires `--confirm` before delegating an overwrite.
-- bin/test/rm-safe_test: Undo/restore tests and picker interaction tests.
+- bin/test/rm-safe_test: Log, temp-directory zone, notice, undo/restore and picker interaction tests (shared setup: rm_safe_test_lib.bash).
+- bin/test/rm-safe_atomicity_test: Concurrent, occupied-name, cross-device and hostile-environment Trash placement/restore invariants.
+- bin/test/impl-suites: Runs every suite sourcing rm_safe_test_lib.bash against RM_SAFE_BIN.
 	- Includes symlink-only PATH overlay helper to force `gum`-missing/`fzf`-present behavior even when both tools share one directory (common on Nix).
-- bin/test/rm_override_test: rm/rmdir shim behavior tests, including empty-directory Trash moves, non-empty rejection, and fail-closed partial installs.
+- bin/test/find_shim_test / resize_shim_test: rmdir+find and truncate+dd shadow tests; bin/test/shim-suites runs every suite sourcing shim_test_lib.bash.
+- bin/test/rm_override_test: rm shim behavior tests (rmdir/find/truncate/dd moved to the files above), including empty-directory Trash moves, non-empty rejection, and fail-closed partial installs.
 - bin/test/fs_shim_test: Proves bin/rm-safe carries no lfs dependency. Three controls: static (no lfs in live code), differential (extracted shim vs real lfs over a file-type corpus, plus oracle-free invariants like every directory yielding "." and ".."), and end-to-end trash/undo round trips under a poisoned `require` and a genuinely bare luajit. RM_SAFE_IMPL env knob points it at a mutated copy for mutation testing.
 - bin/test/capture.bash: capture() helper to collect stdout/stderr/rc for tests.

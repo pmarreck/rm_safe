@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Run every implementation suite against the inherited RM_SAFE_BIN: each bin/test/*_test
+# that sources rm_safe_test_lib.bash, so a new suite joins every lane without being
+# listed anywhere. Exits with the number of failing suites. Kept bash-3.2 compatible.
+dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+failed=0 found=0
+for suite in "$dir"/*_test; do
+	[ -f "$suite" ] && grep -q 'rm_safe_test_lib\.bash' "$suite" || continue
+	found=$((found + 1))
+	echo "---------- ${suite##*/} ----------"
+	"$suite" || { failed=$((failed + 1)); echo ">>> ${suite##*/} FAILED" >&2; }
+done
+if [ "$found" -eq 0 ]; then
+	echo "impl-suites: no implementation suites found in $dir" >&2
+	exit 1
+fi
+exit "$failed"

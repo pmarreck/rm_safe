@@ -1425,12 +1425,12 @@ local function run_tests()
 	local repo_root = dirname(dirname(script_path))
 	local fail = 0
 
-	local rc1 = shell_status(shell_quote(path_join(path_join(repo_root, "bin/test"), "rm-safe_test")))
+	local rc1 = shell_status(shell_quote(path_join(path_join(repo_root, "bin/test"), "impl-suites")))
 	if rc1 ~= 0 then
 		fail = fail + 1
 	end
 
-	local rc2 = shell_status(shell_quote(path_join(path_join(repo_root, "bin/test"), "rm_override_test")))
+	local rc2 = shell_status(shell_quote(path_join(path_join(repo_root, "bin/test"), "shim-suites")))
 	if rc2 ~= 0 then
 		fail = fail + 1
 	end

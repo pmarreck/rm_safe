@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Run every shim suite: each bin/test/*_test that sources shim_test_lib.bash, so a new
+# suite joins every runner (run-all, rm-safe --test) without being listed anywhere.
+# Exits with the number of failing suites. Kept bash-3.2 compatible (macOS /bin/bash).
+dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+failed=0 found=0
+for suite in "$dir"/*_test; do
+	[ -f "$suite" ] && grep -q 'shim_test_lib\.bash' "$suite" || continue
+	found=$((found + 1))
+	echo "---------- ${suite##*/} ----------"
+	"$suite" || { failed=$((failed + 1)); echo ">>> ${suite##*/} FAILED" >&2; }
+done
+if [ "$found" -eq 0 ]; then
+	echo "shim-suites: no shim suites found in $dir" >&2
+	exit 1
+fi
+exit "$failed"
