@@ -90,7 +90,7 @@ specific implementation for `rm`, `rmdir`, and the tests.
 Files
 - `bin/rm-safe.bash` — universal bash implementation; works on macOS bash 3.2 and Linux with no extra dependencies.
 - `bin/rm-safe` — faster LuaJIT implementation; used automatically when any luajit is available (no Lua rocks required).
-- `bin/rm` — wrapper shim: dispatches `RM_SAFE_BIN` override → luajit → bash fallback; if neither safe implementation is available, it refuses the operation rather than call system rm.
+- `bin/rm` — wrapper shim: dispatches `RM_SAFE_BIN` override → luajit → bash fallback; if neither safe implementation is available, it refuses the operation rather than call system rm. After moving files to the Trash it says so on stderr, naming them, so a script that expected deletion finds out. `rm --obliterate ARGS…` passes the remaining arguments to the system rm (`REAL_RM`, else `/run/current-system/sw/bin/rm` on NixOS, else `/bin/rm`) and refuses when that rm is missing or is the shim itself.
 - `bin/rmdir` — wrapper shim: verifies directories are empty, then dispatches to `rm-safe -r`; it refuses a system-rmdir fallback so a partial install cannot delete permanently.
 - `bin/find` — wrapper shim: passes ordinary searches to real find; rewrites the accepted terminal `-delete` form into NUL-delimited safe Trash moves and reports any failed deletion.
 - `bin/truncate` — wrapper shim: forecasts shrinking existing regular files and requires `--confirm`; it then delegates unchanged to real `truncate` with that private switch removed.
@@ -175,7 +175,7 @@ Concurrency
 - The bash fallback uses noclobber (`O_EXCL`) for reservations and GNU `mv -n -T` (`RENAME_NOREPLACE`) for moves. Without GNU `mv` it uses `ln`/`ln -s` (fail with `EEXIST`) for files and symlinks and plain `mv` for directories, which cannot destroy data but can nest an item inside an empty directory that appears in the instant before the rename. The luajit implementation has no such gap.
 
 Cautions
-- Log-rotate/cleanup scripts that expect permanent deletion will move files to trash when the shim is first in PATH; they should call `/bin/rm` explicitly if deletion is intended.
+- Log-rotate/cleanup scripts that expect permanent deletion will move files to trash when the shim is first in PATH; the shim's stderr notice says so. Scripts that intend permanent deletion should use `rm --obliterate`, or better, avoid temporary files they must delete.
 - The `rm` and `rmdir` shadows fail closed if no safe implementation is available. Repair the installation rather than expecting a system-command fallback.
 - The `rmdir` shadow checks emptiness before moving a directory. Coordinate concurrent writers around that check; a filesystem cannot atomically test that a directory is empty and rename it into Trash.
 - The `find` shadow rejects `-delete` expressions outside its documented subset before real find runs. A concurrent writer can still change a selected path between traversal and its safe move.

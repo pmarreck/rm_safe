@@ -4,9 +4,50 @@
 # (universal), honoring an explicit RM_SAFE_BIN override; fails closed if
 # neither safe implementation is available.
 
-REAL_RM=${REAL_RM:-/bin/rm}
+# The system rm for --obliterate: NixOS keeps it in the system profile, macOS
+# and other Linux systems in /bin.
+if [[ -z ${REAL_RM:-} ]]; then
+	REAL_RM=/bin/rm
+	[[ -x /run/current-system/sw/bin/rm ]] && REAL_RM=/run/current-system/sw/bin/rm
+fi
 SELF_PATH=${BASH_SOURCE[0]:-$0}
 HERE=$(cd "$(dirname "$SELF_PATH")" 2>/dev/null && pwd || echo "")
+
+# --obliterate is the explicit way to delete permanently: everything after it
+# goes to the system rm, which must exist and must not be this shadow.
+if [[ ${1:-} == --obliterate ]]; then
+	shift
+	if [[ ! -x $REAL_RM || -d $REAL_RM || $REAL_RM -ef $SELF_PATH ]]; then
+		echo "rm override: --obliterate needs the system rm, but $REAL_RM is missing or is this shadow; nothing was deleted" >&2
+		exit 1
+	fi
+	exec "$REAL_RM" "$@"
+fi
+
+# Say what really happened. A script that calls rm to delete files, such as
+# its temporary files, otherwise never learns that they went to the Trash.
+# Modes such as --log, --undo and --help take no file operands, so they print nothing.
+operands=()
+after_options=false
+for a in "$@"; do
+	if [[ $after_options == true ]]; then operands+=("$a"); continue; fi
+	case $a in
+		--) after_options=true ;;
+		-?*) ;;
+		*) operands+=("$a") ;;
+	esac
+done
+run_safe() {
+	"$@"
+	local rc=$? shown i
+	if ((rc == 0)) && ((${#operands[@]} > 0)); then
+		shown=${operands[0]}
+		for ((i = 1; i < ${#operands[@]} && i < 3; i++)); do shown+=", ${operands[i]}"; done
+		((${#operands[@]} <= 3)) || shown+=" and $((${#operands[@]} - 3)) more"
+		echo "rm override: moved to the Trash instead of deleting: $shown. Restore with rm-safe --undo; delete permanently with rm --obliterate." >&2
+	fi
+	exit "$rc"
+}
 
 # Warn unless RM_SAFE_QUIET is truthy.
 quiet=false
@@ -16,7 +57,7 @@ warn() { [[ $quiet == true ]] || echo "rm override: $*" >&2; }
 # 1. Explicit override wins; never warns (user chose it).
 if [[ -n ${RM_SAFE_BIN:-} ]]; then
 	if [[ -x $RM_SAFE_BIN ]]; then
-		exec "$RM_SAFE_BIN" "$@"
+		run_safe "$RM_SAFE_BIN" "$@"
 	fi
 	echo "rm override: RM_SAFE_BIN=$RM_SAFE_BIN is not executable; ignoring" >&2
 fi
@@ -28,7 +69,7 @@ if [[ -n $SAFE_RM ]] && { [[ $SAFE_RM == "$SELF_PATH" ]] || [[ $SAFE_RM == "$REA
 	SAFE_RM=""
 fi
 if [[ -x $SAFE_RM ]] && command -v luajit >/dev/null 2>&1; then
-	exec "$SAFE_RM" "$@"
+	run_safe "$SAFE_RM" "$@"
 fi
 
 # 3. Universal bash implementation (sibling of this shim).
@@ -37,7 +78,7 @@ if [[ -x $BASH_IMPL ]]; then
 	if ! command -v luajit >/dev/null 2>&1; then
 		warn "luajit not found; using slower bash implementation (set RM_SAFE_QUIET=1 to silence)"
 	fi
-	exec "$BASH_IMPL" "$@"
+	run_safe "$BASH_IMPL" "$@"
 fi
 
 # 4. Fail closed. Falling back to system rm would make a partial install a
