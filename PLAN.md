@@ -64,6 +64,7 @@ directory without accepting a non-empty one.
       resolved path, current regular-file size, transfer operands, and only
       honest bounds. (2026-08-11 16:04 EDT)
 - [ ] Decide whether `unlink` should join the safe-trash surface.
+- [ ] Decide how to bring bin/rm-safe (1318 code lines) and bin/rm-safe.bash (1239) under the 500-line limit while each stays one installable executable the rm shim can exec (e.g. a build step that bundles modules), or record the single-file bypass with its reason.
 - [x] Commit the verified rmdir unit after the audit decision. (`53de1ef`,
       2026-08-11 15:21 EDT)
 - [x] Commit the verified fail-closed `rm` and `find -delete` unit.
