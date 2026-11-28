@@ -677,8 +677,10 @@ fi
 ((tests++))
 : >"$test_dir/notice-safe-calls"; : >"$test_dir/notice-real-calls"
 OBLITERATE=1 notice_shim -rf -- doomed 2>"$test_dir/obliterate-err.txt"; obliterate_rc=$?
-if [[ $obliterate_rc -eq 0 && $(cat "$test_dir/notice-real-calls") == '-rf -- doomed' && ! -s "$test_dir/notice-safe-calls" && ! -s "$test_dir/obliterate-err.txt" ]]; then
-	echo "✓ OBLITERATE=1 passes the arguments to the system rm"
+# Every honored OBLITERATE=1 says so, so a leftover export shows up on its first deletion.
+obliterate_warning="rm override: OBLITERATE=1 is set; deleting permanently with $notice_dir/real-rm instead of moving to the Trash"
+if [[ $obliterate_rc -eq 0 && $(cat "$test_dir/notice-real-calls") == '-rf -- doomed' && ! -s "$test_dir/notice-safe-calls" && $(cat "$test_dir/obliterate-err.txt") == "$obliterate_warning" ]]; then
+	echo "✓ OBLITERATE=1 passes the arguments to the system rm and warns once on stderr"
 else
 	echo "✗ OBLITERATE=1 did not reach the system rm (rc=$obliterate_rc): $(cat "$test_dir/obliterate-err.txt")" >&2
 	((fails++))
@@ -686,10 +688,12 @@ fi
 
 ((tests++))
 : >"$test_dir/notice-safe-calls"; : >"$test_dir/notice-real-calls"
-OBLITERATE=0 notice_shim spared 2>/dev/null
-OBLITERATE=yes notice_shim spared-too 2>/dev/null
-notice_shim --obliterate spared-three 2>/dev/null
-if [[ ! -s "$test_dir/notice-real-calls" && $(cat "$test_dir/notice-safe-calls") == $'1|spared\n1|spared-too\n1|--obliterate spared-three' ]]; then
+: >"$test_dir/spared-err.txt"
+OBLITERATE=0 notice_shim spared 2>>"$test_dir/spared-err.txt"
+OBLITERATE=yes notice_shim spared-too 2>>"$test_dir/spared-err.txt"
+notice_shim --obliterate spared-three 2>>"$test_dir/spared-err.txt"
+if [[ ! -s "$test_dir/notice-real-calls" && $(cat "$test_dir/notice-safe-calls") == $'1|spared\n1|spared-too\n1|--obliterate spared-three' ]] &&
+	! grep -q 'permanently' "$test_dir/spared-err.txt"; then
 	echo "✓ only OBLITERATE=1 bypasses the Trash"
 else
 	echo "✗ something other than OBLITERATE=1 reached the system rm: $(cat "$test_dir/notice-real-calls")" >&2
@@ -699,7 +703,8 @@ fi
 ((tests++))
 NOTICE_REAL_RM="$test_dir/no-such-rm" OBLITERATE=1 notice_shim doomed 2>"$test_dir/obliterate-missing.txt"; missing_rc=$?
 NOTICE_REAL_RM="$RM_SHIM" OBLITERATE=1 notice_shim doomed 2>"$test_dir/obliterate-self.txt"; self_rc=$?
-if [[ $missing_rc -ne 0 && $self_rc -ne 0 ]] && grep -q 'system rm' "$test_dir/obliterate-missing.txt" && grep -q 'system rm' "$test_dir/obliterate-self.txt"; then
+if [[ $missing_rc -ne 0 && $self_rc -ne 0 ]] && grep -q 'system rm' "$test_dir/obliterate-missing.txt" && grep -q 'system rm' "$test_dir/obliterate-self.txt" &&
+	! grep -q 'deleting permanently' "$test_dir/obliterate-missing.txt" "$test_dir/obliterate-self.txt"; then
 	echo "✓ OBLITERATE=1 refuses a missing system rm or the shadow itself"
 else
 	echo "✗ OBLITERATE=1 did not fail closed (missing rc=$missing_rc, self rc=$self_rc)" >&2
@@ -713,7 +718,8 @@ for candidate in /run/current-system/sw/bin/rm /bin/rm; do [[ -x $candidate ]] &
 doomed="$test_dir/obliterate-target"
 printf 'gone\n' >"$doomed"
 TMPDIR="$test_dir" PATH="$notice_dir:$LUAJIT_STUB_DIR:$PATH_SAFE" env -u REAL_RM OBLITERATE=1 "$RM_SHIM" -- "$doomed" 2>"$test_dir/obliterate-default.txt"; default_rc=$?
-if [[ -n $system_rm && $default_rc -eq 0 && ! -e $doomed ]] || [[ -z $system_rm && $default_rc -ne 0 && -e $doomed ]]; then
+if [[ -n $system_rm && $default_rc -eq 0 && ! -e $doomed && $(cat "$test_dir/obliterate-default.txt") == *"deleting permanently with $system_rm "* ]] ||
+	[[ -z $system_rm && $default_rc -ne 0 && -e $doomed ]]; then
 	echo "✓ OBLITERATE=1 finds the system rm without REAL_RM"
 else
 	echo "✗ OBLITERATE=1 default system rm (found '$system_rm', rc=$default_rc)" >&2

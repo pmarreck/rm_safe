@@ -16,11 +16,14 @@ HERE=$(cd "$(dirname "$SELF_PATH")" 2>/dev/null && pwd || echo "")
 # OBLITERATE=1 is the explicit way to delete permanently: the arguments go to the
 # system rm, which must exist and must not be this shadow. GNU rm ignores the
 # variable, so the same command still deletes where a Nix shell puts GNU rm first.
+# Unlike a flag, the variable reaches every command started under it, so each
+# honored call says so: a leftover export shows up on its first deletion.
 if [[ ${OBLITERATE:-} == 1 ]]; then
 	if [[ ! -x $REAL_RM || -d $REAL_RM || $REAL_RM -ef $SELF_PATH ]]; then
 		echo "rm override: OBLITERATE=1 needs the system rm, but $REAL_RM is missing or is this shadow; nothing was deleted" >&2
 		exit 1
 	fi
+	echo "rm override: OBLITERATE=1 is set; deleting permanently with $REAL_RM instead of moving to the Trash" >&2
 	exec "$REAL_RM" "$@"
 fi
 
