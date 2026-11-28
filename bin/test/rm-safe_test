@@ -484,8 +484,12 @@ fi
 
 # Test: bash 3.2 emits a suppressible degraded-setup warning
 ((tests++))
+# macOS has bash 3.2 as /bin/bash; elsewhere run-all supplies a built one in RM_SAFE_BASH32.
 B32=""
-for c in /bin/bash; do v=$("$c" -c 'echo ${BASH_VERSINFO[0]}' 2>/dev/null); [[ $v == 3 ]] && B32=$c; done
+for c in "${RM_SAFE_BASH32:-}" /bin/bash; do
+	[[ -n $c && -x $c ]] || continue
+	v=$("$c" -c 'echo ${BASH_VERSINFO[0]}' 2>/dev/null); [[ $v == 3 ]] && { B32=$c; break; }
+done
 if [[ -z $B32 ]]; then
 	skip_test "bash32 warning" "no bash 3.x present"
 else

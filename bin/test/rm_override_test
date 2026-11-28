@@ -780,6 +780,32 @@ else
 	((fails++))
 fi
 
+# The bash 3.2 lane (macOS /bin/bash) runs this suite on a copy whose shims name that bash.
+# Prove every shim really starts under it: BASH_ENV runs in each non-interactive bash at
+# startup ($0 is not yet the script there), so each shim runs alone against an empty
+# record and its first startup line must name that bash.
+if [[ -n ${RM_SAFE_TEST_SHIM_BASH:-} ]]; then
+	((tests++))
+	want_bash=$("$RM_SAFE_TEST_SHIM_BASH" -c 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')
+	probe_env="$test_dir/version-probe.bashenv"
+	printf 'printf "%%s\\n" "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" >>%q\n' "$test_dir/shim-versions" >"$probe_env"
+	# An older bash reports syntax it lacks ("line N: ... bad substitution") and carries on,
+	# so a shim's stderr must hold no bash diagnostics either.
+	shim_versions="" shim_diagnostics=""
+	for shim in "$RM_SHIM" "$RMDIR_SHIM" "$FIND_SHIM" "$TRUNCATE_SHIM" "$DD_SHIM"; do
+		: >"$test_dir/shim-versions"
+		BASH_ENV="$probe_env" PATH="$PATH_SAFE" "$shim" --help </dev/null >/dev/null 2>"$test_dir/shim-help-err"
+		shim_versions+="${shim##*/}=$(head -n 1 "$test_dir/shim-versions") "
+		shim_diagnostics+=$(grep -E ': line [0-9]+: ' "$test_dir/shim-help-err")
+	done
+	if [[ $shim_versions == "rm=$want_bash rmdir=$want_bash find=$want_bash truncate=$want_bash dd=$want_bash " && -z $shim_diagnostics ]]; then
+		echo "✓ every shim runs under bash $want_bash"
+	else
+		echo "✗ shims did not all run cleanly under bash $want_bash: $shim_versions $shim_diagnostics" >&2
+		((fails++))
+	fi
+fi
+
 # The suites' system-rm lookup skips rm-safe shims, including the one on PATH, so
 # fixtures are deleted rather than moved into the developer's Trash.
 ((tests++))

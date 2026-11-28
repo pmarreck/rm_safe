@@ -37,6 +37,32 @@
 
         testDeps = runtimeDeps ++ [ pkgs.bashInteractive pkgs.expect pkgs.coreutils ];
 
+        # macOS ships bash 3.2 as /bin/bash, so rm-safe.bash and every shim must keep
+        # working under it. nixpkgs has no bash 3.2; build GNU's final 3.2 release so
+        # the bash 3.2 lane runs on Linux too. Its pre-C99 sources need the old
+        # dialect and lenient diagnostics from a modern compiler.
+        bash32 = pkgs.stdenv.mkDerivation {
+          pname = "bash"; version = "3.2.57";
+          src = pkgs.fetchurl {
+            url = "mirror://gnu/bash/bash-3.2.57.tar.gz";
+            hash = "sha256-P6na+F6/NQaPCQzlEoPd7rPHXrW8cLGkp8sFhov+BqQ=";
+          };
+          # The tarball's y.tab.c predates its patched parse.y, so regenerate the parser.
+          nativeBuildInputs = [ pkgs.bison ];
+          configureFlags = [ "--without-bash-malloc" "--disable-nls" ];
+          env.NIX_CFLAGS_COMPILE = lib.concatStringsSep " " [
+            "-std=gnu89" "-Wno-implicit-function-declaration" "-Wno-implicit-int"
+            "-Wno-int-conversion" "-Wno-incompatible-pointer-types" "-Wno-return-mismatch"
+          ];
+          # Upstream passes non-literal format strings; this is a test interpreter only.
+          hardeningDisable = [ "format" ];
+          enableParallelBuilding = false;
+          doInstallCheck = true;
+          installCheckPhase = ''
+            test "$($out/bin/bash -c 'echo ''${BASH_VERSINFO[0]}.''${BASH_VERSINFO[1]}')" = 3.2
+          '';
+        };
+
         # The check runs everything the devShell does, including the pty-driven
         # gum/fzf picker tests.
         checkDeps = testDeps;
@@ -95,12 +121,14 @@
                 --prefix PATH : ${lib.makeBinPath (runtimeDeps ++ [ pkgs.bashInteractive ])}
             '';
           };
+          inherit bash32;
           default = rm-safe;
         };
 
         devShells.default = pkgs.mkShell {
           packages = [ luajitWithLfs ] ++ testDeps;
           shellHook = ''
+            export RM_SAFE_BASH32=${bash32}/bin/bash
             echo "rm-safe dev shell: luajit($(luajit -v 2>&1 | head -1)) + bash $BASH_VERSION"
             echo "run tests: bin/test/run-all"
           '';
@@ -118,6 +146,8 @@
             # The sandbox has no system bin directories; its own PATH holds only
             # the check's dependencies, so it stands in for them in the shim test.
             export RM_SAFE_TEST_SYSTEM_PATH=$PATH
+            # macOS /bin/bash is 3.2; run that lane against the bash 3.2 the flake builds.
+            export RM_SAFE_BASH32=${bash32}/bin/bash
             bin/test/run-all
             touch $out
           '';

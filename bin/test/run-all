@@ -86,13 +86,45 @@ else
 	skip_lane bash4 "no bash >= 4 found"
 fi
 
-# bash-3.2 lane
-B3=$(find_bash 3)
-if [[ -n $B3 ]]; then
-	make_wrapper "$WRAP_DIR/bash32" "$B3" "$BASH_IMPL"
-	run_lane bash32 "$WRAP_DIR/bash32"
-else
-	skip_lane bash32 "no bash 3.x found (expected on Linux)"
+# bash-3.2 lane. macOS runs rm-safe.bash and every shim under /bin/bash 3.2. Elsewhere the
+# flake builds one (packages.bash32): the Nix check and devShell name it in RM_SAFE_BASH32,
+# and a plain local run builds it. Without one the lane fails rather than skip, so a change
+# that breaks bash 3.2 cannot pass unnoticed.
+resolve_bash32() {
+	local b
+	if [[ -n ${RM_SAFE_BASH32:-} ]]; then
+		[[ -x $RM_SAFE_BASH32 && $("$RM_SAFE_BASH32" -c 'echo ${BASH_VERSINFO[0]}' 2>/dev/null) == 3 ]] || return 1
+		echo "$RM_SAFE_BASH32"; return 0
+	fi
+	b=$(find_bash 3)
+	[[ -n $b ]] && { echo "$b"; return 0; }
+	command -v nix >/dev/null 2>&1 || return 1
+	b=$(nix build --no-link --print-out-paths "$REPO_ROOT#bash32" 2>/dev/null) || return 1
+	[[ -x $b/bin/bash ]] && echo "$b/bin/bash"
+}
+if [[ -z $WANT_LANE || $WANT_LANE == bash32 ]]; then
+	if B3=$(resolve_bash32) && [[ -n $B3 ]]; then
+		make_wrapper "$WRAP_DIR/bash32" "$B3" "$BASH_IMPL"
+		RM_SAFE_BASH32=$B3 run_lane bash32 "$WRAP_DIR/bash32"
+		# The shims under bash 3.2: a copy of bin/ whose bash scripts name it directly, since
+		# `#!/usr/bin/env bash` (or the Nix check's patched shebang) would pick another bash.
+		shim_copy="$WRAP_DIR/bash32-shims"
+		mkdir -p "$shim_copy"
+		cp -R "$REPO_ROOT/bin" "$shim_copy/"
+		for f in "$shim_copy"/bin/*; do
+			[[ -f $f ]] && head -n 1 "$f" | grep -q '^#!.*bash' || continue
+			{ printf '#!%s\n' "$B3"; tail -n +2 "$f"; } >"$f.bash32"
+			chmod +x "$f.bash32" && mv -f "$f.bash32" "$f"
+		done
+		echo; echo "########## rm_override_test (shims under bash 3.2: $B3) ##########"
+		lanes_run+=1
+		if ! RM_SAFE_TEST_SHIM_BASH=$B3 $TIMEOUT_CMD "$shim_copy/bin/test/rm_override_test"; then
+			lanes_failed+=1; echo ">>> shim tests under bash 3.2 FAILED" >&2
+		fi
+	else
+		echo; echo "########## LANE: bash32 — FAILED (no bash 3.2: set RM_SAFE_BASH32, or install Nix to build .#bash32) ##########" >&2
+		lanes_run+=1; lanes_failed+=1
+	fi
 fi
 
 # fs shim tests run once: they are specific to the luajit impl, not to a lane.
