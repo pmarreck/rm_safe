@@ -12,8 +12,10 @@ _mk_tmpdir() { # $1 = name prefix
 	mktemp -d "${TMPDIR:-/tmp}/$1.XXXXXX"
 }
 
+# Fixtures are deleted with the system rm, never a shim that would trash them.
+. "$REPO_ROOT/bin/test/real_rm.bash"
+REAL_RM=$(real_rm) || exit 1
 TEST_DIR=$(_mk_tmpdir rm-safe-test)
-REAL_RM=$([ -x /bin/rm ] && echo /bin/rm || command -v rm || echo rm)
 trap '"$REAL_RM" -rf "$TEST_DIR"' EXIT
 
 HOME_DIR="$TEST_DIR/home"

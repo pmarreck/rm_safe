@@ -13,11 +13,10 @@ TRUNCATE_SHIM="$REPO_ROOT/bin/truncate"
 DD_SHIM="$REPO_ROOT/bin/dd"
 SELF="$RM_SHIM"
 
+# Fixtures are deleted with the system rm, never a shim that would trash them.
+source "$REPO_ROOT/bin/test/real_rm.bash"
+REAL_RM=$(real_rm) || exit 1
 test_dir=$(mktemp -d "${TMPDIR:-/tmp}/rm-override-test.XXXXXX")
-# Resolve a real rm the same way the other suites do: a bare `rm` here can
-# resolve to an rm-safe shim, which would move fixtures to the trash instead of
-# deleting them -- the suite would slowly fill the developer's Trash.
-REAL_RM=$([ -x /bin/rm ] && echo /bin/rm || command -v rm || echo rm)
 trap '"$REAL_RM" -rf "$test_dir"' EXIT
 # Fixtures sit in the system temp directory, where rm-safe deletes outright; these tests
 # exercise the Trash, so the temp-directory rule gets an empty zone of its own.
@@ -167,7 +166,7 @@ else
 	echo "✗ bash fallback/warning failed" >&2
 	((fails++))
 fi
-rm -f "$test_dir/bash-impl-called"
+"$REAL_RM" -f "$test_dir/bash-impl-called"
 TMPDIR="$test_dir" RM_SAFE_QUIET=1 PATH="$test_dir/empty:$NO_LUAJIT_PATH" "$test_dir/rm" foo >/dev/null 2>"$test_dir/warn2.txt"
 if [[ -f "$test_dir/bash-impl-called" ]] && ! grep -q "luajit not found" "$test_dir/warn2.txt"; then
 	echo "✓ RM_SAFE_QUIET suppresses the warning"
@@ -718,6 +717,25 @@ if [[ -n $system_rm && $default_rc -eq 0 && ! -e $doomed ]] || [[ -z $system_rm 
 	echo "✓ OBLITERATE=1 finds the system rm without REAL_RM"
 else
 	echo "✗ OBLITERATE=1 default system rm (found '$system_rm', rc=$default_rc)" >&2
+	((fails++))
+fi
+
+# The suites' system-rm lookup skips rm-safe shims, including the one on PATH, so
+# fixtures are deleted rather than moved into the developer's Trash.
+((tests++))
+lookup_dir="$test_dir/real-rm-lookup"
+mkdir -p "$lookup_dir/shim-path" "$lookup_dir/plain-path"
+printf '#!/bin/sh\nexec rm-safe "$@"\n' >"$lookup_dir/shim-path/rm"
+printf '#!/bin/sh\nexit 0\n' >"$lookup_dir/plain-path/rm"
+chmod +x "$lookup_dir/shim-path/rm" "$lookup_dir/plain-path/rm"
+picked_listed=$(PATH="$lookup_dir/shim-path:$PATH_SAFE" real_rm "$RM_SHIM" "$lookup_dir/missing-rm" "$lookup_dir/plain-path/rm")
+picked_path=$(PATH="$lookup_dir/plain-path:$PATH_SAFE" real_rm "$RM_SHIM")
+PATH="$lookup_dir/shim-path:$PATH_SAFE" real_rm "$RM_SHIM" "$lookup_dir/shim-path/rm" >/dev/null 2>"$test_dir/real-rm-none.txt"; none_rc=$?
+if [[ $picked_listed == "$lookup_dir/plain-path/rm" && $picked_path == "$lookup_dir/plain-path/rm" && $none_rc -ne 0 ]] &&
+	grep -q 'no system rm' "$test_dir/real-rm-none.txt" && ! grep -qs -- rm-safe "$REAL_RM"; then
+	echo "✓ test fixtures are deleted with the system rm, never an rm-safe shim"
+else
+	echo "✗ system rm lookup (listed '$picked_listed', PATH '$picked_path', none rc=$none_rc, suite '$REAL_RM')" >&2
 	((fails++))
 fi
 

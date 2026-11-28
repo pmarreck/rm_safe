@@ -16,9 +16,9 @@ BASH_IMPL="$REPO_ROOT/bin/rm-safe.bash"
 WANT_LANE="${1:-}"; [[ $WANT_LANE == --lane ]] && WANT_LANE="${2:-}"
 
 WRAP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/rm-safe-lanes.XXXXXX")
-# Resolve a real rm: the nix build sandbox has no /bin/rm, but coreutils
-# puts rm on PATH; on dev/macOS prefer /bin/rm (bypasses any rm-safe shim).
-RM_BIN=$([ -x /bin/rm ] && echo /bin/rm || command -v rm || echo rm)
+# The lane wrappers are deleted with the system rm, never a shim that would trash them.
+. "$REPO_ROOT/bin/test/real_rm.bash"
+RM_BIN=$(real_rm) || exit 1
 trap '"$RM_BIN" -rf "$WRAP_DIR"' EXIT
 
 # Hang guard: wrap suite runs in a timeout if one is available (coreutils
