@@ -66,6 +66,82 @@ for count in 0 -1 x 2x ''; do
 done
 if ((bad_counts == 0)); then echo "OK --log=N rejects counts that are not positive whole numbers"; else ((fails++)); fi
 
+# New log fragments shard under LOG_DIR/days/YYYY-MM-DD/ so bounded --log=N (and --undo)
+# never enumerate a huge legacy flat LOG_DIR when recent day shards satisfy the request.
+reset_trash
+((tests++))
+printf '2026-01-01T00:00:00Z\tu\tTRASH_MANUAL\t/legacy/old1\t/t/old1\t\n' > "$LOG_DIR/1000000000000000001-0001-1-legacy-old1"
+printf '2026-01-01T00:00:01Z\tu\tTRASH_MANUAL\t/legacy/old2\t/t/old2\t\n' > "$LOG_DIR/1000000000000000002-0001-1-legacy-old2"
+for name in s1 s2 s3; do printf '%s\n' "$name" > "$WORK_DIR/shard-$name"; run_cmd "$WORK_DIR/shard-$name"; done
+# Make flat LOG_DIR execute-only (no readdir permission) while days/ stays readable:
+# any implementation that enumerates flat LOG_DIR fails here.
+chmod 0111 "$LOG_DIR"
+run_cmd_env rm-safe --log=3; out=$RM_OUT err=$RM_ERR rc=$RM_RC
+chmod 0755 "$LOG_DIR"
+l1=$(printf '%s\n' "$out" | sed -n 1p) l2=$(printf '%s\n' "$out" | sed -n 2p) l3=$(printf '%s\n' "$out" | sed -n 3p)
+if [[ $rc -eq 0 && $(printf '%s\n' "$out" | grep -c .) -eq 3 &&
+	$l1 == *"$WORK_DIR/shard-s3"* && $l2 == *"$WORK_DIR/shard-s2"* && $l3 == *"$WORK_DIR/shard-s1"* ]]; then
+	echo "OK --log=N serves recent day-sharded entries without enumerating legacy flat LOG_DIR"
+else
+	printf 'FAIL day-sharded --log=3 touched flat LOG_DIR or misordered (rc=%s): %s / %s\n' "$rc" "$out" "$err" >&2
+	((fails++))
+fi
+
+# When days/ holds fewer than N entries, --log=N seamlessly falls back to legacy flat entries
+# in descending order, and plain --log counts both sharded and legacy entries.
+((tests++))
+run_cmd_env rm-safe --log=5; out=$RM_OUT err=$RM_ERR rc=$RM_RC
+l4=$(printf '%s\n' "$out" | sed -n 4p) l5=$(printf '%s\n' "$out" | sed -n 5p)
+if [[ $rc -eq 0 && $(printf '%s\n' "$out" | grep -c .) -eq 5 &&
+	$l4 == *'/legacy/old2'* && $l5 == *'/legacy/old1'* ]]; then
+	echo "OK --log=N falls back seamlessly from days/ into legacy flat LOG_DIR"
+else
+	printf 'FAIL --log=5 fallback (rc=%s): %s / %s\n' "$rc" "$out" "$err" >&2
+	((fails++))
+fi
+((tests++))
+run_cmd_env RM_SAFE_LOG_LIMIT=4 rm-safe --log; over_rc=$RM_RC over_err=$RM_ERR
+run_cmd_env RM_SAFE_LOG_LIMIT=5 rm-safe --log; at_rc=$RM_RC at_out=$RM_OUT
+if [[ $over_rc -eq 1 && $over_err == *'5 entries'* && $at_rc -eq 0 && $(printf '%s\n' "$at_out" | grep -c .) -eq 5 ]]; then
+	echo "OK plain --log counts and prints both day-sharded and legacy flat entries"
+else
+	printf 'FAIL plain --log mixed count (over_rc=%s at_rc=%s): %s\n' "$over_rc" "$at_rc" "$over_err" >&2
+	((fails++))
+fi
+
+# Multi-day ordering and bounded top-K on pure legacy flat directories (without opening older FIFOs).
+reset_trash
+((tests++))
+mkdir -p "$LOG_DIR/days/2026-01-01" "$LOG_DIR/days/2026-01-02"
+mkfifo "$LOG_DIR/days/2026-01-01/1700000000000000000-0001-1-old-day-fifo"
+printf '2026-01-02T00:00:01Z\tu\tTRASH_MANUAL\t/day2/a\t/t/a\t\n' > "$LOG_DIR/days/2026-01-02/1700086401000000000-0001-1-a"
+printf '2026-01-02T00:00:02Z\tu\tTRASH_MANUAL\t/day2/b\t/t/b\t\n' > "$LOG_DIR/days/2026-01-02/1700086402000000000-0001-1-b"
+run_cmd_env rm-safe --log=2; out=$RM_OUT rc=$RM_RC
+d1=$(printf '%s\n' "$out" | sed -n 1p) d2=$(printf '%s\n' "$out" | sed -n 2p)
+if [[ $rc -eq 0 && $(printf '%s\n' "$out" | grep -c .) -eq 2 && $d1 == *'/day2/b'* && $d2 == *'/day2/a'* ]]; then
+	echo "OK multi-day --log=N reads newest day shard first without touching older day shards"
+else
+	printf 'FAIL multi-day --log=2 (rc=%s): %s\n' "$rc" "$out" >&2
+	((fails++))
+fi
+
+reset_trash
+((tests++))
+mkfifo "$LOG_DIR/0000000000000000000-0000-0-legacy-fifo"
+for i in $(seq 1 40); do
+	printf '2026-01-01T00:00:%02dZ\tu\tTRASH_MANUAL\t/flat/item-%02d\t/t/%02d\t\n' "$i" "$i" "$i" \
+		> "$LOG_DIR/$(printf '17000000%011d-0001-1-item-%02d' "$i" "$i")"
+done
+run_cmd_env rm-safe --log=3; out=$RM_OUT rc=$RM_RC
+f1=$(printf '%s\n' "$out" | sed -n 1p) f2=$(printf '%s\n' "$out" | sed -n 2p) f3=$(printf '%s\n' "$out" | sed -n 3p)
+if [[ $rc -eq 0 && $(printf '%s\n' "$out" | grep -c .) -eq 3 &&
+	$f1 == *'/flat/item-40'* && $f2 == *'/flat/item-39'* && $f3 == *'/flat/item-38'* ]]; then
+	echo "OK pure legacy flat --log=3 selects exact top-3 without opening older FIFO"
+else
+	printf 'FAIL pure legacy flat --log=3 (rc=%s): %s\n' "$rc" "$out" >&2
+	((fails++))
+fi
+
 # Paths in the system temp directory are deleted outright, not trashed or logged. A directory
 # still needs -r, a symlink goes without its target, and ".." cannot smuggle a path into the zone.
 reset_trash

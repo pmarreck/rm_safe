@@ -16,6 +16,7 @@ int rmdir(const char *path);
 int rename(const char *from, const char *to);
 int linkat(int fd1, const char *from, int fd2, const char *to, int flags);
 char *mkdtemp(char *template);
+int strcmp(const char *s1, const char *s2);
 ]]
 
 -- Atomic no-replace rename: renameat2(RENAME_NOREPLACE) on Linux (glibc 2.28+),
@@ -621,6 +622,9 @@ end
 
 local function fragment_path_for(original_path)
 	-- Compute where the fragment for THIS action should live.
+	-- Sharded under LOG_DIR/days/YYYY-MM-DD/ so bounded newest-record queries
+	-- (--log=N, --undo) never have to enumerate hundreds of thousands of legacy
+	-- flat fragments sitting in LOG_DIR.
 	-- Filename: <epoch-ns>-<pb-encoded-original-path>
 	-- Overflow: <epoch-ns>-<sha256-32-hex>  (full path preserved in fragment contents)
 	if LOG_DIR == "" then return nil end
@@ -630,27 +634,125 @@ local function fragment_path_for(original_path)
 	if #name > 200 then
 		name = ns .. "-" .. sha256_hex_short(original_path or "")
 	end
-	return path_join(LOG_DIR, name)
+	local target_dir = path_join(path_join(LOG_DIR, "days"), timestamp_utc("%Y-%m-%d"))
+	if not mkdir_p(target_dir) then
+		target_dir = LOG_DIR
+	end
+	return path_join(target_dir, name)
 end
 
-local function list_log_fragments()
-	-- Enumerate LOG_DIR entries via the FFI shim. Returns a NAMES array (not paths).
-	-- Silently returns {} if LOG_DIR isn't set OR can't be enumerated. The
-	-- latter case is the TCC "different context" scenario: e.g., an agent
-	-- process running --undo won't see fragments a Terminal.app-with-FDA
-	-- process created. That's the correct degradation — each context sees
-	-- only what it itself trashed.
+local function list_dir_entries(dir, skip_name)
 	local names = {}
-	if LOG_DIR == "" then return names end
+	if not dir or dir == "" then return names end
 	local ok = pcall(function()
-		for name in fs.dir(LOG_DIR) do
-			if name ~= "." and name ~= ".." then
+		for name in fs.dir(dir) do
+			if name ~= "." and name ~= ".." and name ~= skip_name then
 				names[#names + 1] = name
 			end
 		end
 	end)
 	if not ok then return {} end
 	return names
+end
+
+-- Return the K lexicographically largest entry names in DIR (descending), plus total entries
+-- seen, using a min-heap and FFI strcmp so non-qualifying entries allocate zero Lua strings.
+local function top_k_dir_entries(dir, k, skip_name)
+	if not dir or dir == "" or not k or k <= 0 then return {}, 0 end
+	local handle = ffi.C.opendir(dir)
+	if handle == nil then return {}, 0 end
+	local dirp = ffi.gc(handle, ffi.C.closedir)
+	local heap = {}
+	local n = 0
+	local total = 0
+	while true do
+		local entry = ffi.C.readdir(dirp)
+		if entry == nil then break end
+		local d = entry.d_name
+		local b0 = d[0]
+		local is_dot = (b0 == 46) and (d[1] == 0 or (d[1] == 46 and d[2] == 0))
+		if not is_dot and (not skip_name or ffi.C.strcmp(d, skip_name) ~= 0) then
+			total = total + 1
+			if n < k then
+				n = n + 1
+				heap[n] = ffi.string(d)
+				local i = n
+				while i > 1 do
+					local p = math.floor(i / 2)
+					if heap[i] < heap[p] then
+						heap[i], heap[p] = heap[p], heap[i]
+						i = p
+					else
+						break
+					end
+				end
+			elseif ffi.C.strcmp(d, heap[1]) > 0 then
+				heap[1] = ffi.string(d)
+				local i = 1
+				while true do
+					local l = 2 * i
+					if l > n then break end
+					local r = l + 1
+					local smallest = (r <= n and heap[r] < heap[l]) and r or l
+					if heap[smallest] < heap[i] then
+						heap[i], heap[smallest] = heap[smallest], heap[i]
+						i = smallest
+					else
+						break
+					end
+				end
+			end
+		end
+	end
+	ffi.gc(dirp, nil)
+	ffi.C.closedir(dirp)
+	table.sort(heap, function(a, b) return a > b end)
+	return heap, total
+end
+
+local function count_dir_entries(dir, skip_name)
+	if not dir or dir == "" then return 0 end
+	local handle = ffi.C.opendir(dir)
+	if handle == nil then return 0 end
+	local dirp = ffi.gc(handle, ffi.C.closedir)
+	local total = 0
+	while true do
+		local entry = ffi.C.readdir(dirp)
+		if entry == nil then break end
+		local d = entry.d_name
+		local b0 = d[0]
+		local is_dot = (b0 == 46) and (d[1] == 0 or (d[1] == 46 and d[2] == 0))
+		if not is_dot and (not skip_name or ffi.C.strcmp(d, skip_name) ~= 0) then
+			total = total + 1
+		end
+	end
+	ffi.gc(dirp, nil)
+	ffi.C.closedir(dirp)
+	return total
+end
+
+local function list_day_dirs()
+	local days_root = path_join(LOG_DIR, "days")
+	local raw = list_dir_entries(days_root, nil)
+	local days = {}
+	for _, name in ipairs(raw) do
+		if name:match("^%d%d%d%d%-%d%d%-%d%d$") then
+			days[#days + 1] = name
+		end
+	end
+	table.sort(days, function(a, b) return a > b end)
+	return days, days_root
+end
+
+local function count_log_fragments()
+	if LOG_DIR == "" then return 0 end
+	local total = 0
+	local days, days_root = list_day_dirs()
+	for _, day in ipairs(days) do
+		total = total + count_dir_entries(path_join(days_root, day), nil)
+	end
+	total = total + count_dir_entries(LOG_DIR, "days")
+	return total
 end
 
 local opts = {
@@ -767,41 +869,72 @@ local function parse_log_line(line)
 	return fields
 end
 
-local function reverse_log_lines(_)
-	-- Read every fragment in LOG_DIR, sort filenames DESC (= timestamp DESC
-	-- since names begin with epoch-ns), read each fragment's line, collect.
-	-- The single `_` param is a vestige of the old single-file signature and
-	-- is intentionally ignored — kept for call-site stability.
-	local names = list_log_fragments()
-	if #names == 0 then return nil end
-	table.sort(names, function(a, b) return a > b end)
-	local lines = {}
-	for _, name in ipairs(names) do
-		local frag_path = path_join(LOG_DIR, name)
-		local data = read_file(frag_path)
-		if data then
-			for line in data:gmatch("([^\n]+)") do
-				lines[#lines + 1] = line
+-- Newest-first log lines, reading day shards (LOG_DIR/days/YYYY-MM-DD/) before falling back
+-- to legacy flat fragments in LOG_DIR. When LIMIT is provided, each directory scan uses
+-- bounded top-K selection so callers stop early without enumerating or sorting huge legacy logs.
+local function each_log_line(limit)
+	return coroutine.wrap(function()
+		if LOG_DIR == "" then return end
+		local yielded = 0
+		local function yield_from_dir(dir, skip_name)
+			local names, total
+			local used_topk = false
+			if limit and limit > yielded then
+				local want = (limit - yielded) + 8
+				names, total = top_k_dir_entries(dir, want, skip_name)
+				used_topk = true
+			else
+				names = list_dir_entries(dir, skip_name)
+				table.sort(names, function(a, b) return a > b end)
+				total = #names
+			end
+			local seen = {}
+			for _, name in ipairs(names) do
+				seen[name] = true
+				local data = read_file(path_join(dir, name))
+				if data then
+					for line in data:gmatch("([^\n]+)") do
+						yielded = yielded + 1
+						coroutine.yield(line)
+						if limit and yielded >= limit then return end
+					end
+				end
+			end
+			-- If top-K hit empty/unreadable fragments and did not satisfy limit, scan the rest.
+			if used_topk and limit and yielded < limit and total > #names then
+				local all = list_dir_entries(dir, skip_name)
+				table.sort(all, function(a, b) return a > b end)
+				for _, name in ipairs(all) do
+					if not seen[name] then
+						local data = read_file(path_join(dir, name))
+						if data then
+							for line in data:gmatch("([^\n]+)") do
+								yielded = yielded + 1
+								coroutine.yield(line)
+								if yielded >= limit then return end
+							end
+						end
+					end
+				end
 			end
 		end
+
+		local days, days_root = list_day_dirs()
+		for _, day in ipairs(days) do
+			yield_from_dir(path_join(days_root, day), nil)
+			if limit and yielded >= limit then return end
+		end
+		yield_from_dir(LOG_DIR, "days")
+	end)
+end
+
+local function reverse_log_lines(_)
+	local lines = {}
+	for line in each_log_line() do
+		lines[#lines + 1] = line
 	end
 	if #lines == 0 then return nil end
 	return lines
-end
-
--- Newest-first log lines, reading one fragment at a time so a caller can stop early. A Trash can
--- hold hundreds of thousands of fragments; reading all of them first made --log and --undo stall.
-local function each_log_line()
-	local names = list_log_fragments()
-	table.sort(names, function(a, b) return a > b end)
-	return coroutine.wrap(function()
-		for _, name in ipairs(names) do
-			local data = read_file(path_join(LOG_DIR, name))
-			if data then
-				for line in data:gmatch("([^\n]+)") do coroutine.yield(line) end
-			end
-		end
-	end)
 end
 
 local function manual_trash_action()
@@ -1504,14 +1637,14 @@ if args[1] == "--log" or args[1]:match("^%-%-log=") then
 	LOG_DIR = path_join(base, "rm-safe-log")
 	if not limit then
 		local most = tonumber(os.getenv("RM_SAFE_LOG_LIMIT") or "") or 10000
-		local entries = #list_log_fragments()
+		local entries = count_log_fragments()
 		if entries > most then
 			stderr_write(string.format("rm-safe: the Trash log has %d entries, more than the %d a plain --log prints; use --log=N for the newest N\n", entries, most))
 			exit_with(1)
 		end
 	end
 	local printed = 0
-	for line in each_log_line() do
+	for line in each_log_line(limit) do
 		io.write(line, "\n")
 		printed = printed + 1
 		if limit and printed >= limit then break end

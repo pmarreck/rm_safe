@@ -296,20 +296,27 @@ _sha256_hex_short() {
 }
 
 _fragment_path_for() {
-	# Compute the fragment path for a log_action call.
+	# Compute the fragment path for a log_action call, sharded under
+	# LOG_DIR/days/YYYY-MM-DD/ so bounded newest-record queries (--log=N, --undo)
+	# do not enumerate huge legacy flat directories.
 	# Filename: <epoch-ns>-<counter>-<pb-encoded-path>
 	# Overflow (>200 bytes): <epoch-ns>-<counter>-<sha256:32> and preserve
 	# the full original path in the fragment's contents (`path` field).
 	[[ -z "$LOG_DIR" ]] && return 1
 	local original_path=$1
-	local ns encoded name
+	local ns encoded name day target_dir
 	ns=$(_epoch_ns_str)
 	encoded=$(_pb_encode "$original_path")
 	name="$ns-$encoded"
 	if [[ ${#name} -gt 200 ]]; then
 		name="$ns-$(_sha256_hex_short "$original_path")"
 	fi
-	printf '%s/%s' "$LOG_DIR" "$name"
+	timestamp_utc_into day '%Y-%m-%d'
+	target_dir="$LOG_DIR/days/$day"
+	if ! mkdir -p "$target_dir" 2>/dev/null; then
+		target_dir="$LOG_DIR"
+	fi
+	printf '%s/%s' "$target_dir" "$name"
 }
 
 log_action() {
@@ -339,37 +346,70 @@ is_interactive_terminal() {
 	[[ -t 0 && -t 1 ]]
 }
 
-# Read all log fragments in the LOG_DIR in reverse chronological order.
-# Filenames start with an epoch-ns timestamp, so lex-sort DESC == time-sort
-# DESC. Each fragment contains ONE log line. The single arg is a vestige
-# of the old single-file signature and is intentionally ignored (call
-# sites pass "$LOG_DIR" or "$LOG_FILE" — either way we do the same thing).
+# Day shard directories under LOG_DIR/days, newest first (YYYY-MM-DD).
+_list_day_dirs() {
+	local days_root="$LOG_DIR/days" sorter d base
+	[[ -d $days_root ]] || return 0
+	sorter=$(type -P gsort || type -P sort) || return 0
+	"$GFIND" "$days_root" -mindepth 1 -maxdepth 1 -type d 2>/dev/null \
+		| while IFS= read -r d; do
+			base=${d##*/}
+			if [[ $base =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+				printf '%s\n' "$d"
+			fi
+		done \
+		| "$sorter" -r
+}
+
+# Read all log fragments in LOG_DIR (day shards newest-first, then legacy flat fragments)
+# in reverse chronological order.
 reverse_log_lines() {
 	[[ -z $LOG_DIR || ! -d $LOG_DIR ]] && return 1
-	# Names start with sortable timestamps. Keep separators NUL-delimited
-	# because the encoded portion can contain spaces and quotes.
-	local sorter
+	local sorter day_dir
 	sorter=$(type -P gsort || type -P sort) || return 1
+	while IFS= read -r day_dir; do
+		[[ -n $day_dir ]] || continue
+		"$GFIND" "$day_dir" -mindepth 1 -maxdepth 1 -type f -print0 2>/dev/null \
+			| "$sorter" -zr \
+			| xargs -0 cat 2>/dev/null
+	done < <(_list_day_dirs)
 	"$GFIND" "$LOG_DIR" -mindepth 1 -maxdepth 1 -type f -print0 2>/dev/null \
 		| "$sorter" -zr \
 		| xargs -0 cat 2>/dev/null
 }
 
-# The newest LIMIT fragments' lines, newest first, without reading the rest.
+# The newest LIMIT fragments' lines, newest first, checking day shards first so a huge
+# legacy flat LOG_DIR is never enumerated when recent day shards satisfy LIMIT.
 newest_log_lines() {
 	[[ -z $LOG_DIR || ! -d $LOG_DIR ]] && return 1
-	local limit=$1 sorter name count=0
+	local limit=$1 sorter day_dir name count=0
 	sorter=$(type -P gsort || type -P sort) || return 1
+	while IFS= read -r day_dir; do
+		[[ -n $day_dir ]] || continue
+		while IFS= read -r -d '' name; do
+			cat -- "$name" 2>/dev/null || continue
+			count=$((count + 1))
+			if ((count >= limit)); then return 0; fi
+		done < <("$GFIND" "$day_dir" -mindepth 1 -maxdepth 1 -type f -print0 2>/dev/null | "$sorter" -zr)
+	done < <(_list_day_dirs)
 	while IFS= read -r -d '' name; do
 		cat -- "$name" 2>/dev/null || continue
 		count=$((count + 1))
-		((count < limit)) || break
+		if ((count >= limit)); then return 0; fi
 	done < <("$GFIND" "$LOG_DIR" -mindepth 1 -maxdepth 1 -type f -print0 2>/dev/null | "$sorter" -zr)
 	return 0
 }
 
 count_log_fragments() {
-	"$GFIND" "$LOG_DIR" -mindepth 1 -maxdepth 1 -type f -print0 2>/dev/null | tr -cd '\0' | wc -c | tr -d '[:space:]'
+	local total=0 day_dir n
+	while IFS= read -r day_dir; do
+		[[ -n $day_dir ]] || continue
+		n=$("$GFIND" "$day_dir" -mindepth 1 -maxdepth 1 -type f -print0 2>/dev/null | tr -cd '\0' | wc -c | tr -d '[:space:]')
+		total=$((total + ${n:-0}))
+	done < <(_list_day_dirs)
+	n=$("$GFIND" "$LOG_DIR" -mindepth 1 -maxdepth 1 -type f -print0 2>/dev/null | tr -cd '\0' | wc -c | tr -d '[:space:]')
+	total=$((total + ${n:-0}))
+	printf '%s\n' "$total"
 }
 
 strip_ansi() {

@@ -81,7 +81,13 @@ reset_trash() {
 read_all_logs() {
 	if [[ -d "$LOG_DIR" ]]; then
 		# NUL-delimited: fragment names keep spaces when printable-binary is absent.
-		find "$LOG_DIR" -mindepth 1 -maxdepth 1 -type f -print0 | sort -z | xargs -0 cat 2>/dev/null
+		# Sort by basename (epoch-ns prefix) so legacy flat fragments and days/YYYY-MM-DD/*
+		# shards merge in temporal order.
+		local f
+		find "$LOG_DIR" -type f -print0 2>/dev/null \
+			| while IFS= read -r -d '' f; do printf '%s\t%s\0' "${f##*/}" "$f"; done \
+			| sort -z \
+			| while IFS=$'\t' read -r -d '' _ f; do cat -- "$f" 2>/dev/null; done
 	fi
 }
 
