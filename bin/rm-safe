@@ -1449,6 +1449,64 @@ local function delete_zones()
 	return DELETE_ZONES
 end
 
+local function unescape_mount_path(s)
+	return (s:gsub("\\([0-7][0-7][0-7])", function(oct)
+		return string.char(tonumber(oct, 8))
+	end))
+end
+
+-- Match a canonical path strictly inside a FreeDesktop volume Trash ($topdir/.Trash-$UID
+-- or $topdir/.Trash/$UID on an actual mount point) or macOS external volume Trash
+-- (/Volumes/<vol>/.Trashes/$UID). Only probes the Trash dir for a matching mount prefix,
+-- never unrelated or stale mounts.
+local function volume_trash_zone(full)
+	local uid = tostring(ffi.C.geteuid())
+	local mounts_file = os.getenv("RM_SAFE_MOUNTS_FILE")
+	if not mounts_file and ffi.os ~= "OSX" then
+		mounts_file = "/proc/mounts"
+	end
+	if mounts_file and mounts_file ~= "" then
+		local f = io.open(mounts_file, "r")
+		if f then
+			local s1 = "/.Trash-" .. uid .. "/"
+			local s2 = "/.Trash/" .. uid .. "/"
+			for line in f:lines() do
+				local mp_raw = line:match("^%S+%s+(%S+)")
+				if mp_raw then
+					local mp = unescape_mount_path(mp_raw)
+					local prefix = mp == "/" and "" or mp:gsub("/+$", "")
+					for _, suffix in ipairs({ s1, s2 }) do
+						local p = prefix .. suffix
+						if full:sub(1, #p) == p then
+							f:close()
+							local cand = real_dir(p:sub(1, -2))
+							if cand and full:sub(1, #cand + 1) == cand .. "/" then
+								return { path = cand, kind = "trash" }
+							end
+							return nil
+						end
+					end
+				end
+			end
+			f:close()
+		end
+	end
+	if ffi.os == "OSX" or os.getenv("RM_SAFE_VOLUMES_DIR") then
+		local vols = real_dir(os.getenv("RM_SAFE_VOLUMES_DIR") or "/Volumes")
+		if vols and full:sub(1, #vols + 1) == vols .. "/" then
+			local rest = full:sub(#vols + 2)
+			local vol_name = rest:match("^([^/]+)/%.Trashes/" .. uid .. "/")
+			if vol_name then
+				local cand = real_dir(vols .. "/" .. vol_name .. "/.Trashes/" .. uid)
+				if cand and full:sub(1, #cand + 1) == cand .. "/" then
+					return { path = cand, kind = "trash" }
+				end
+			end
+		end
+	end
+	return nil
+end
+
 -- The zone strictly containing ITEM, judged by its real parent directory so ".." and symlinked
 -- parents cannot move a path in or out, and a final symlink is the link itself, not its target.
 -- A zone of "/" never matches: no canonical path starts with "//".
@@ -1460,6 +1518,8 @@ local function delete_zone(item)
 	for _, zone in ipairs(delete_zones()) do
 		if full:sub(1, #zone.path + 1) == zone.path .. "/" then return zone, full end
 	end
+	local vzone = volume_trash_zone(full)
+	if vzone then return vzone, full end
 	return nil
 end
 
@@ -1477,10 +1537,13 @@ local function delete_outright(item, zone, full)
 		stderr_write("rm-safe: Error: could not delete '" .. item .. "'\n")
 		return false
 	end
-	-- A top-level Trash entry takes its .trashinfo record with it.
-	if zone.kind == "trash" and dirname(full) == real_dir(TRASH_FILES_DIR) then
-		local info = path_join(TRASH_INFO_DIR, basename(full) .. ".trashinfo")
-		if path_exists(info) then shell_status(shell_quote(real_rm) .. " -f -- " .. shell_quote(info)) end
+	-- A top-level Trash entry (home or volume Trash) takes its .trashinfo record with it.
+	if zone.kind == "trash" then
+		local files_dir = real_dir(path_join(zone.path, "files"))
+		if files_dir and dirname(full) == files_dir then
+			local info = path_join(path_join(zone.path, "info"), basename(full) .. ".trashinfo")
+			if path_exists(info) then shell_status(shell_quote(real_rm) .. " -f -- " .. shell_quote(info)) end
+		end
 	end
 	verbose("Deleted permanently (" .. (zone.kind == "trash" and "already in the Trash" or "temporary") .. "): " .. full)
 	return true

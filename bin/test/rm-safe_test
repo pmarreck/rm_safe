@@ -353,6 +353,56 @@ else
 	((fails++))
 fi
 
+# Removing an item already inside a FreeDesktop volume Trash ($topdir/.Trash-$UID or
+# $topdir/.Trash/$UID on a mount point) deletes it outright with its .trashinfo record,
+# while another user's .Trash-OTHER or a non-mountpoint .Trash-$UID is not deleted outright.
+reset_trash
+((tests++))
+my_uid=$(id -u)
+other_uid=$((my_uid + 1))
+vol1="$WORK_DIR/vol 1"
+vol2="$WORK_DIR/vol2"
+nonmount="$WORK_DIR/project"
+mkdir -p "$vol1/.Trash-$my_uid/files/checkout-abc" "$vol1/.Trash-$my_uid/info" \
+	"$vol1/.Trash-$other_uid/files" \
+	"$vol2/.Trash/$my_uid/files" "$vol2/.Trash/$my_uid/info" \
+	"$nonmount/.Trash-$my_uid/files"
+printf 'cached\n' > "$vol1/.Trash-$my_uid/files/checkout-abc/data"
+printf '[Trash Info]\nPath=projects/ocrz\n' > "$vol1/.Trash-$my_uid/info/checkout-abc.trashinfo"
+printf 'other\n' > "$vol1/.Trash-$other_uid/files/other.txt"
+printf 'shared\n' > "$vol2/.Trash/$my_uid/files/shared.txt"
+printf '[Trash Info]\nPath=shared.txt\n' > "$vol2/.Trash/$my_uid/info/shared.txt.trashinfo"
+printf 'fake\n' > "$nonmount/.Trash-$my_uid/files/fake.txt"
+mounts_file="$WORK_DIR/mounts"
+vol1_real=$(cd "$vol1" && pwd -P)
+vol2_real=$(cd "$vol2" && pwd -P)
+printf 'devpool/v1 %s zfs rw 0 0\ndevpool/v2 %s zfs rw 0 0\n' "${vol1_real// /\\040}" "$vol2_real" > "$mounts_file"
+
+RM_SAFE_MOUNTS_FILE="$mounts_file" run_cmd -r "$vol1/.Trash-$my_uid/files/checkout-abc"
+v1_rc=$RM_RC
+RM_SAFE_MOUNTS_FILE="$mounts_file" run_cmd "$vol2/.Trash/$my_uid/files/shared.txt"
+v2_rc=$RM_RC
+v_home_after_vol=$(find "$TRASH_FILES" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')
+v_logs_after_vol=$(read_all_logs | grep -c . || true)
+
+# Guards: another user's .Trash-OTHER and a non-mountpoint .Trash-$UID are trashed, not deleted outright.
+RM_SAFE_MOUNTS_FILE="$mounts_file" run_cmd "$vol1/.Trash-$other_uid/files/other.txt"
+vo_rc=$RM_RC
+RM_SAFE_MOUNTS_FILE="$mounts_file" run_cmd "$nonmount/.Trash-$my_uid/files/fake.txt"
+vn_rc=$RM_RC
+v_home_after_guards=$(find "$TRASH_FILES" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')
+
+if [[ $v1_rc -eq 0 && ! -e "$vol1/.Trash-$my_uid/files/checkout-abc" && ! -e "$vol1/.Trash-$my_uid/info/checkout-abc.trashinfo" &&
+	$v2_rc -eq 0 && ! -e "$vol2/.Trash/$my_uid/files/shared.txt" && ! -e "$vol2/.Trash/$my_uid/info/shared.txt.trashinfo" &&
+	$v_home_after_vol -eq 0 && $v_logs_after_vol -eq 0 &&
+	$vo_rc -eq 0 && $vn_rc -eq 0 && $v_home_after_guards -eq 2 ]]; then
+	echo "OK volume Trash (.Trash-UID and .Trash/UID) entries delete outright with .trashinfo while guards hold"
+else
+	printf 'FAIL volume Trash (v1=%s v2=%s home_vol=%s logs_vol=%s vo=%s vn=%s home_guards=%s)\n' \
+		"$v1_rc" "$v2_rc" "$v_home_after_vol" "$v_logs_after_vol" "$vo_rc" "$vn_rc" "$v_home_after_guards" >&2
+	((fails++))
+fi
+
 # Test 1: --undo restores last TRASH_MANUAL and logs TRASH_RESTORE
 reset_trash
 ((tests++))

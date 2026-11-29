@@ -1054,11 +1054,65 @@ init_delete_zones() {
 	fi
 }
 
-# Sets DELETE_KIND and DELETE_FULL when ITEM lies strictly inside a zone. Judged by the real parent
-# directory, so ".." and symlinked parents cannot move a path in or out, and a final symlink is
-# the link itself, not its target. A zone of "/" never matches: no canonical path starts with "//".
+_unescape_mount_path() {
+	local s=$1
+	s=${s//\\040/ }
+	s=${s//\\011/$'\t'}
+	s=${s//\\012/$'\n'}
+	s=${s//\\134/\\}
+	printf '%s' "$s"
+}
+
+volume_trash_zone() {
+	local full=$1 uid mounts_file dev mp_raw rest mp prefix cand vols sub vol_name
+	uid=$(id -u)
+	mounts_file=${RM_SAFE_MOUNTS_FILE:-}
+	if [[ -z $mounts_file && $OS != "Darwin" ]]; then
+		mounts_file="/proc/mounts"
+	fi
+	if [[ -n $mounts_file && -r $mounts_file ]]; then
+		while read -r dev mp_raw rest; do
+			[[ -n $mp_raw ]] || continue
+			mp=$(_unescape_mount_path "$mp_raw")
+			if [[ $mp == "/" ]]; then prefix=""; else prefix=${mp%/}; fi
+			for cand in "$prefix/.Trash-$uid" "$prefix/.Trash/$uid"; do
+				if [[ $full == "$cand"/* ]]; then
+					cand=$(_real_dir "$cand") || return 1
+					if [[ $full == "$cand"/* ]]; then
+						DELETE_ZONE_PATH=$cand
+						DELETE_KIND=trash
+						return 0
+					fi
+					return 1
+				fi
+			done
+		done <"$mounts_file"
+	fi
+	if [[ $OS == "Darwin" || -n ${RM_SAFE_VOLUMES_DIR:-} ]]; then
+		vols=$(_real_dir "${RM_SAFE_VOLUMES_DIR:-/Volumes}") || vols=""
+		if [[ -n $vols && $full == "$vols"/* ]]; then
+			sub=${full#"$vols"/}
+			vol_name=${sub%%/*}
+			cand="$vols/$vol_name/.Trashes/$uid"
+			if [[ -n $vol_name && $full == "$cand"/* ]]; then
+				cand=$(_real_dir "$cand") || return 1
+				if [[ $full == "$cand"/* ]]; then
+					DELETE_ZONE_PATH=$cand
+					DELETE_KIND=trash
+					return 0
+				fi
+			fi
+		fi
+	fi
+	return 1
+}
+
+# Sets DELETE_KIND, DELETE_ZONE_PATH and DELETE_FULL when ITEM lies strictly inside a zone.
+# Judged by the real parent directory, so ".." and symlinked parents cannot move a path in
+# or out, and a final symlink is the link itself, not its target.
 delete_zone() {
 	local item=$1 dir base parent i
+	DELETE_ZONE_PATH=""
 	while [[ $item == */ && $item != / ]]; do item=${item%/}; done
 	if [[ $item == */* ]]; then
 		dir=${item%/*}
@@ -1076,15 +1130,17 @@ delete_zone() {
 	fi
 	for i in ${DELETE_ZONES[@]+"${!DELETE_ZONES[@]}"}; do
 		if [[ $DELETE_FULL == "${DELETE_ZONES[i]}"/* ]]; then
+			DELETE_ZONE_PATH=${DELETE_ZONES[i]}
 			DELETE_KIND=${DELETE_ZONE_KINDS[i]}
 			return 0
 		fi
 	done
+	volume_trash_zone "$DELETE_FULL" && return 0
 	return 1
 }
 
 delete_outright() {
-	local item=$1 flags=-f info
+	local item=$1 flags=-f info trash_files
 	if [[ "$(opt_get interactive)" == true && "$(opt_get force)" != true ]]; then
 		read -p "rm-safe: Delete '$item' permanently? (y/n): " -n 1 -r </dev/tty
 		echo
@@ -1099,10 +1155,13 @@ delete_outright() {
 		echo "rm-safe: Error: could not delete '$item'" >&2
 		return 1
 	fi
-	# A top-level Trash entry takes its .trashinfo record with it.
-	if [[ $DELETE_KIND == trash && ${DELETE_FULL%/*} == "$(_real_dir "$TRASH_FILES_DIR")" ]]; then
-		info="$TRASH_INFO_DIR/${DELETE_FULL##*/}.trashinfo"
-		if [[ -e $info || -L $info ]]; then "$REAL_RM_TOOL" -f -- "$info"; fi
+	# A top-level Trash entry (home or volume Trash) takes its .trashinfo record with it.
+	if [[ $DELETE_KIND == trash && -n ${DELETE_ZONE_PATH:-} ]]; then
+		trash_files=$(_real_dir "$DELETE_ZONE_PATH/files") || trash_files=""
+		if [[ -n $trash_files && ${DELETE_FULL%/*} == "$trash_files" ]]; then
+			info="$DELETE_ZONE_PATH/info/${DELETE_FULL##*/}.trashinfo"
+			if [[ -e $info || -L $info ]]; then "$REAL_RM_TOOL" -f -- "$info"; fi
+		fi
 	fi
 	verbose "Deleted permanently ($DELETE_KIND): $DELETE_FULL"
 	return 0
