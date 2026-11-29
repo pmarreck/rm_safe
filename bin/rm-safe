@@ -1072,7 +1072,50 @@ local function undo_picker(offset_arg)
 	return restore_trash_entry(selected[5], selected[4])
 end
 
+local function real_dir(path)
+	local buf = ffi.new("char[4096]")
+	if path == "" or ffi.C.realpath(path, buf) == nil then return nil end
+	return ffi.string(buf)
+end
+
+local DARWIN_TEMP_CHECKED = false
+local DARWIN_TEMP_REAL = nil
+local function darwin_user_temp_dir()
+	if DARWIN_TEMP_CHECKED then return DARWIN_TEMP_REAL end
+	DARWIN_TEMP_CHECKED = true
+	if OS ~= "Darwin" then return nil end
+	local raw = trim(capture_stdout("getconf DARWIN_USER_TEMP_DIR 2>/dev/null"))
+	local real = real_dir(raw)
+	if real and real ~= "/" then DARWIN_TEMP_REAL = real end
+	return DARWIN_TEMP_REAL
+end
+
+local function is_inside_darwin_temp(path)
+	local dtemp = darwin_user_temp_dir()
+	if not dtemp then return false end
+	local abs = resolve_path(path)
+	local parent = real_dir(dirname(abs))
+	if not parent then return false end
+	local full = path_join(parent, basename(abs))
+	return full:sub(1, #dtemp + 1) == dtemp .. "/"
+end
+
 local function is_protected(path)
+	-- Protect the entire log fragments subtree, not just one file.
+	if path == TRASH_BASE_DIR or path == TRASH_FILES_DIR or path == TRASH_INFO_DIR then
+		return true
+	end
+	if LOG_DIR ~= "" and (path == LOG_DIR or path:sub(1, #LOG_DIR + 1) == LOG_DIR .. "/") then
+		return true
+	end
+
+	-- macOS's per-user system temp directory lives under /var/folders/<id>/T; items
+	-- strictly inside it are disposable temp files, not protected /var system files,
+	-- even when RM_SAFE_TEMP_DIRS excludes it so they go to the Trash.
+	if is_inside_darwin_temp(path) then
+		return false
+	end
+
 	for _, pattern in ipairs(EXACT_PROTECTED) do
 		if pattern:sub(-2) == "/*" and pattern ~= "/*" then
 			local base = pattern:sub(1, -3)
@@ -1094,14 +1137,6 @@ local function is_protected(path)
 		if path == prefix or path:sub(1, #prefix + 1) == prefix .. "/" then
 			return true
 		end
-	end
-
-	-- Protect the entire log fragments subtree, not just one file.
-	if path == TRASH_BASE_DIR or path == TRASH_FILES_DIR or path == TRASH_INFO_DIR then
-		return true
-	end
-	if LOG_DIR ~= "" and (path == LOG_DIR or path:sub(1, #LOG_DIR + 1) == LOG_DIR .. "/") then
-		return true
 	end
 
 	return false
@@ -1259,22 +1294,22 @@ end
 -- Paths already in the Trash, or in the system temp directory, are deleted outright (owner,
 -- 2026-11-28): removing a Trash entry means it, and temporary files are disposable. Scripts that
 -- clean their temp files no longer fill the Trash. RM_SAFE_TEMP_DIRS (colon-separated) replaces
--- the default $TMPDIR:/tmp list. Nothing is logged: there is nothing to undo, and logging the
--- deletion of old log fragments, which live in the Trash, would write new ones.
-local function real_dir(path)
-	local buf = ffi.new("char[4096]")
-	if path == "" or ffi.C.realpath(path, buf) == nil then return nil end
-	return ffi.string(buf)
-end
-
+-- the default $TMPDIR:/tmp (plus macOS DARWIN_USER_TEMP_DIR) list. Nothing is logged: there is
+-- nothing to undo, and logging the deletion of old log fragments, which live in the Trash, would
+-- write new ones.
 local DELETE_ZONES = nil
 local function delete_zones()
 	if DELETE_ZONES then return DELETE_ZONES end
 	DELETE_ZONES = {}
-	local temp = os.getenv("RM_SAFE_TEMP_DIRS") or ((os.getenv("TMPDIR") or "") .. ":/tmp")
+	local override = os.getenv("RM_SAFE_TEMP_DIRS")
+	local temp = override ~= nil and override or ((os.getenv("TMPDIR") or "") .. ":/tmp")
 	for dir in temp:gmatch("[^:]+") do
 		local real = real_dir(dir)
 		if real then DELETE_ZONES[#DELETE_ZONES + 1] = { path = real, kind = "temp" } end
+	end
+	if override == nil then
+		local darwin_temp = darwin_user_temp_dir()
+		if darwin_temp then DELETE_ZONES[#DELETE_ZONES + 1] = { path = darwin_temp, kind = "temp" } end
 	end
 	local trash = real_dir(TRASH_BASE_DIR)
 	if trash then DELETE_ZONES[#DELETE_ZONES + 1] = { path = trash, kind = "trash" } end
@@ -1409,8 +1444,9 @@ Undo offsets:
   TRASH_MANUAL entry (so -1 is the default).
 
 Deleted outright, not trashed or logged:
-  Paths inside the system temp directory ($TMPDIR and /tmp; RM_SAFE_TEMP_DIRS
-  replaces that list) or already in the Trash.
+  Paths inside the system temp directory ($TMPDIR, /tmp, and on macOS
+  DARWIN_USER_TEMP_DIR; RM_SAFE_TEMP_DIRS replaces that list) or already
+  in the Trash.
 
 Trash location: %s
   Files: %s

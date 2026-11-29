@@ -657,9 +657,74 @@ resolve_path() {
 	printf '%s' "$resolved"
 }
 
+_real_dir() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
+
+DARWIN_TEMP_CHECKED=false
+DARWIN_TEMP_REAL=""
+darwin_user_temp_dir() {
+	if [[ $DARWIN_TEMP_CHECKED == true ]]; then
+		printf '%s' "$DARWIN_TEMP_REAL"
+		return 0
+	fi
+	DARWIN_TEMP_CHECKED=true
+	if [[ $OS != "Darwin" ]]; then
+		return 0
+	fi
+	local raw real
+	raw=$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)
+	raw=${raw%$'\n'}
+	if [[ -n $raw ]]; then
+		real=$(_real_dir "$raw") || real=""
+		if [[ -n $real && $real != "/" ]]; then
+			DARWIN_TEMP_REAL=$real
+		fi
+	fi
+	printf '%s' "$DARWIN_TEMP_REAL"
+}
+
+is_inside_darwin_temp() {
+	local item=$1 dtemp dir base parent full
+	if [[ $DARWIN_TEMP_CHECKED != true ]]; then
+		darwin_user_temp_dir >/dev/null
+	fi
+	dtemp=$DARWIN_TEMP_REAL
+	[[ -n $dtemp ]] || return 1
+	while [[ $item == */ && $item != / ]]; do item=${item%/}; done
+	if [[ $item == */* ]]; then
+		dir=${item%/*}
+		base=${item##*/}
+		[[ -n $dir ]] || dir=/
+	else
+		dir=.
+		base=$item
+	fi
+	if [[ $base == . || $base == .. ]]; then
+		full=$(_real_dir "$item") || return 1
+	else
+		parent=$(_real_dir "$dir") || return 1
+		full=${parent%/}/$base
+	fi
+	[[ $full == "$dtemp"/* ]]
+}
+
 # Check if path is protected
 is_protected() {
 	local path=$1
+
+	# Check if it's the trash itself
+	# Protect the entire fragment log subtree, not just one file.
+	[[ $path == "$TRASH_BASE_DIR" || $path == "$TRASH_FILES_DIR" ||
+	   $path == "$TRASH_INFO_DIR" ]] && return 0
+	if [[ -n $LOG_DIR && ( $path == "$LOG_DIR" || $path == "$LOG_DIR"/* ) ]]; then
+		return 0
+	fi
+
+	# macOS's per-user system temp directory lives under /var/folders/<id>/T; items
+	# strictly inside it are disposable temp files, not protected /var system files,
+	# even when RM_SAFE_TEMP_DIRS excludes it so they go to the Trash.
+	if is_inside_darwin_temp "$path"; then
+		return 1
+	fi
 
 	# Check exact patterns
 	for pattern in "${EXACT_PROTECTED[@]}"; do
@@ -679,14 +744,6 @@ is_protected() {
 	for prefix in "${PREFIX_PROTECTED[@]}"; do
 		[[ $path == "$prefix" || $path == "$prefix/"* ]] && return 0
 	done
-
-	# Check if it's the trash itself
-	# Protect the entire fragment log subtree, not just one file.
-	[[ $path == "$TRASH_BASE_DIR" || $path == "$TRASH_FILES_DIR" ||
-	   $path == "$TRASH_INFO_DIR" ]] && return 0
-	if [[ -n $LOG_DIR && ( $path == "$LOG_DIR" || $path == "$LOG_DIR"/* ) ]]; then
-		return 0
-	fi
 
 	return 1
 }
@@ -925,9 +982,9 @@ get_unique_name() {
 # Paths already in the Trash, or in the system temp directory, are deleted outright (owner,
 # 2026-11-28): removing a Trash entry means it, and temporary files are disposable. Scripts that
 # clean their temp files no longer fill the Trash. RM_SAFE_TEMP_DIRS (colon-separated) replaces
-# the default $TMPDIR:/tmp list. Nothing is logged: there is nothing to undo, and logging the
-# deletion of old log fragments, which live in the Trash, would write new ones.
-_real_dir() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
+# the default $TMPDIR:/tmp (plus macOS DARWIN_USER_TEMP_DIR) list. Nothing is logged: there is
+# nothing to undo, and logging the deletion of old log fragments, which live in the Trash, would
+# write new ones.
 DELETE_ZONES=()
 DELETE_ZONE_KINDS=()
 init_delete_zones() {
@@ -941,6 +998,15 @@ init_delete_zones() {
 		DELETE_ZONES+=("$real")
 		DELETE_ZONE_KINDS+=(temp)
 	done
+	if [[ ${RM_SAFE_TEMP_DIRS+x} != x ]]; then
+		if [[ $DARWIN_TEMP_CHECKED != true ]]; then
+			darwin_user_temp_dir >/dev/null
+		fi
+		if [[ -n $DARWIN_TEMP_REAL ]]; then
+			DELETE_ZONES+=("$DARWIN_TEMP_REAL")
+			DELETE_ZONE_KINDS+=(temp)
+		fi
+	fi
 	real=$(_real_dir "$TRASH_BASE_DIR") || real=""
 	if [[ -n $real ]]; then
 		DELETE_ZONES+=("$real")
@@ -1138,8 +1204,9 @@ show_help() {
 		  TRASH_MANUAL entry (so -1 is the default).
 
 		Deleted outright, not trashed or logged:
-		  Paths inside the system temp directory (\$TMPDIR and /tmp; RM_SAFE_TEMP_DIRS
-		  replaces that list) or already in the Trash.
+		  Paths inside the system temp directory (\$TMPDIR, /tmp, and on macOS
+		  DARWIN_USER_TEMP_DIR; RM_SAFE_TEMP_DIRS replaces that list) or already
+		  in the Trash.
 
 		Trash location: $base_dir
 		  Files: $file_dir

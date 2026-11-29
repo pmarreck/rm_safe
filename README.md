@@ -11,7 +11,7 @@ guidance for macOS, common Linux sudoers setups, and NixOS.
 Features
 - Moves files/directories to OS trash (XDG trash on Linux, Finder Trash on macOS).
 - Moves verified-empty directories invoked through `rmdir` to Trash too.
-- Deletes outright, without logging, anything strictly inside the system temp directory (`$TMPDIR` and `/tmp`; `RM_SAFE_TEMP_DIRS`, colon-separated, replaces that list) or already in the Trash. Temporary files are disposable, and removing a Trash entry means it; its `.trashinfo` record goes with it. Directories still need `-r`, a symlink is removed without its target, and the check uses the real parent directory, so `..` and symlinked parents cannot move a path into or out of a zone.
+- Deletes outright, without logging, anything strictly inside the system temp directory (`$TMPDIR`, `/tmp`, and on macOS `DARWIN_USER_TEMP_DIR`; `RM_SAFE_TEMP_DIRS`, colon-separated, replaces that list) or already in the Trash. Temporary files are disposable, and removing a Trash entry means it; its `.trashinfo` record goes with it. Directories still need `-r`, a symlink is removed without its target, and the check uses the real parent directory, so `..` and symlinked parents cannot move a path into or out of a zone.
 - Converts a restricted terminal `find -delete` expression into safe Trash moves.
 - Requires explicit confirmation before `truncate` shrinks an existing file.
 - Requires explicit confirmation before `dd` writes to an existing `of=` target.

@@ -108,6 +108,138 @@ else
 	((fails++))
 fi
 
+# On macOS (Darwin), the per-user temp directory from `getconf DARWIN_USER_TEMP_DIR` is part
+# of the default temp delete zone even when TMPDIR points elsewhere (such as /private/tmp over
+# non-interactive SSH). Siblings, ".." escapes, and explicit RM_SAFE_TEMP_DIRS overrides still
+# go to the Trash.
+((tests++))
+darwin_base=""
+darwin_cleanup=""
+case "$(cd -P -- "$TEST_DIR" && pwd -P)" in
+	/tmp|/tmp/*|/private/tmp|/private/tmp/*)
+		if [[ -d /dev/shm && -w /dev/shm ]]; then
+			darwin_base=$(mktemp -d /dev/shm/rm-safe-darwin.XXXXXX 2>/dev/null || true)
+			darwin_cleanup=$darwin_base
+		fi
+		;;
+	*)
+		darwin_base="$TEST_DIR/darwin-temp-case"
+		mkdir -p "$darwin_base"
+		;;
+esac
+if [[ -z $darwin_base ]]; then
+	skip_test "Darwin DARWIN_USER_TEMP_DIR default zone" "no writable test dir outside /tmp"
+else
+	darwin_home="$darwin_base/home"
+	darwin_bin="$darwin_base/stub-bin"
+	darwin_real="$darwin_base/private/var/folders/ab/cd/T"
+	darwin_link="$darwin_base/var/folders/ab/cd/T"
+	darwin_sibling="$darwin_base/var/folders/ab/cd/T-sibling"
+	darwin_override="$darwin_base/override-zone"
+	mkdir -p "$darwin_home" "$darwin_bin" "$darwin_real/cr-x/sub" "$darwin_base/private/var/folders/ab/cd/T-sibling" "$darwin_override"
+	ln -s "$darwin_base/private/var" "$darwin_base/var"
+	cat >"$darwin_bin/uname" <<'STUB'
+#!/bin/sh
+echo Darwin
+STUB
+	cat >"$darwin_bin/getconf" <<STUB
+#!/bin/sh
+if [ "\$1" = "DARWIN_USER_TEMP_DIR" ]; then
+	printf '%s/\n' "$darwin_link"
+	exit 0
+fi
+exit 1
+STUB
+	chmod +x "$darwin_bin/uname" "$darwin_bin/getconf"
+	printf 'temp\n' > "$darwin_link/cr-x/f"
+	printf 'sub\n' > "$darwin_link/cr-x/sub/nested"
+	printf 'sibling\n' > "$darwin_sibling/kept.txt"
+	printf 'escape\n' > "$darwin_base/private/var/folders/ab/cd/escaped.txt"
+	printf 'override\n' > "$darwin_link/cr-x/trashed.txt"
+	darwin_path="$BIN_DIR:$darwin_bin:$BASH_DIR:$REPO_ROOT/bin:$HOST_PATH"
+	capture env -u RM_SAFE_TEMP_DIRS HOME="$darwin_home" TMPDIR=/tmp PATH="$darwin_path" rm-safe "$darwin_link/cr-x/f"
+	d_file_rc=$rc d_file_err=$err
+	capture env -u RM_SAFE_TEMP_DIRS HOME="$darwin_home" TMPDIR=/tmp PATH="$darwin_path" rm-safe -r "$darwin_link/cr-x/sub"
+	d_dir_rc=$rc
+	capture env -u RM_SAFE_TEMP_DIRS HOME="$darwin_home" TMPDIR=/tmp PATH="$darwin_path" rm-safe "$darwin_sibling/kept.txt"
+	d_sib_rc=$rc
+	capture env -u RM_SAFE_TEMP_DIRS HOME="$darwin_home" TMPDIR=/tmp PATH="$darwin_path" rm-safe "$darwin_link/cr-x/../../escaped.txt"
+	d_esc_rc=$rc
+	capture env RM_SAFE_TEMP_DIRS="$darwin_override" HOME="$darwin_home" TMPDIR=/tmp PATH="$darwin_path" rm-safe "$darwin_link/cr-x/trashed.txt"
+	d_ovr_rc=$rc d_ovr_err=$err
+	d_trashed=$(find "$darwin_home/.Trash/files" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')
+	if [[ $d_file_rc -eq 0 && ! -e $darwin_link/cr-x/f && $d_file_err != *"is protected"* &&
+		$d_dir_rc -eq 0 && ! -e $darwin_link/cr-x/sub &&
+		$d_sib_rc -eq 0 && ! -e $darwin_sibling/kept.txt &&
+		$d_esc_rc -eq 0 && ! -e $darwin_base/private/var/folders/ab/cd/escaped.txt &&
+		$d_ovr_rc -eq 0 && ! -e $darwin_link/cr-x/trashed.txt && $d_ovr_err != *"is protected"* &&
+		$d_trashed -eq 3 ]]; then
+		echo "OK Darwin DARWIN_USER_TEMP_DIR is deleted outright by default while guards hold"
+	else
+		printf 'FAIL Darwin temp dir (file=%s dir=%s sib=%s esc=%s ovr=%s trashed=%s err=%s)\n' \
+			"$d_file_rc" "$d_dir_rc" "$d_sib_rc" "$d_esc_rc" "$d_ovr_rc" "$d_trashed" "$d_file_err | $d_ovr_err" >&2
+		((fails++))
+	fi
+	[[ -n $darwin_cleanup ]] && "$REAL_RM" -rf "$darwin_cleanup"
+fi
+
+# Even when RM_SAFE_TEMP_DIRS excludes DARWIN_USER_TEMP_DIR (so Trash mode runs), files
+# strictly inside a /var/... DARWIN_USER_TEMP_DIR are not refused by the /var protection
+# prefix, while the directory root itself and siblings under /var stay protected.
+((tests++))
+if [[ ! -d /var/tmp || ! -w /var/tmp ]]; then
+	skip_test "Darwin /var protection exemption" "/var/tmp is not writable in this environment"
+else
+	var_dtemp=$(mktemp -d /var/tmp/rm-safe-dprot.XXXXXX)
+	var_sib=$(mktemp -d /var/tmp/rm-safe-dsib.XXXXXX)
+	var_home="$TEST_DIR/var-prot-home"
+	var_bin="$TEST_DIR/var-prot-bin"
+	var_ovr="$TEST_DIR/var-prot-ovr"
+	mkdir -p "$var_home" "$var_bin" "$var_ovr"
+	cat >"$var_bin/uname" <<'STUB'
+#!/bin/sh
+echo Darwin
+STUB
+	cat >"$var_bin/getconf" <<STUB
+#!/bin/sh
+if [ "\$1" = "DARWIN_USER_TEMP_DIR" ]; then
+	printf '%s/\n' "$var_dtemp"
+	exit 0
+fi
+exit 1
+STUB
+	chmod +x "$var_bin/uname" "$var_bin/getconf"
+	printf 'ok\n' > "$var_dtemp/child.txt"
+	printf 'sib\n' > "$var_sib/sib.txt"
+	var_path="$BIN_DIR:$var_bin:$BASH_DIR:$REPO_ROOT/bin:$HOST_PATH"
+	_no_ctty() {
+		if command -v setsid >/dev/null 2>&1; then
+			setsid "$@" </dev/null
+		elif command -v perl >/dev/null 2>&1; then
+			perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' -- "$@" </dev/null
+		else
+			"$@" </dev/null
+		fi
+	}
+	capture env RM_SAFE_TEMP_DIRS="$var_ovr" HOME="$var_home" TMPDIR=/tmp PATH="$var_path" rm-safe "$var_dtemp/child.txt"
+	vp_child_rc=$rc vp_child_err=$err
+	capture _no_ctty env RM_SAFE_TEMP_DIRS="$var_ovr" HOME="$var_home" TMPDIR=/tmp PATH="$var_path" rm-safe -r "$var_dtemp"
+	vp_root_err=$err
+	capture _no_ctty env RM_SAFE_TEMP_DIRS="$var_ovr" HOME="$var_home" TMPDIR=/tmp PATH="$var_path" rm-safe "$var_sib/sib.txt"
+	vp_sib_err=$err
+	if [[ $vp_child_rc -eq 0 && ! -e $var_dtemp/child.txt && -f $var_home/.Trash/files/child.txt &&
+		$vp_child_err != *"is protected"* &&
+		-d $var_dtemp && $vp_root_err == *"is protected"* &&
+		-f $var_sib/sib.txt && $vp_sib_err == *"is protected"* ]]; then
+		echo "OK Darwin DARWIN_USER_TEMP_DIR children bypass /var protection while root and siblings stay protected"
+	else
+		printf 'FAIL Darwin /var protection (child_rc=%s child_err=%s root_err=%s sib_err=%s)\n' \
+			"$vp_child_rc" "$vp_child_err" "$vp_root_err" "$vp_sib_err" >&2
+		((fails++))
+	fi
+	"$REAL_RM" -rf "$var_dtemp" "$var_sib"
+fi
+
 # With RM_SAFE_NOTICE=1, which the rm shim sets, stderr names what went to the Trash and only
 # that: temp-directory deletions are not listed, and without the variable nothing is printed.
 reset_trash

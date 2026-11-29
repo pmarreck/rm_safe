@@ -290,4 +290,58 @@ else
 	((fails++))
 fi
 
+# Test 31: find -delete in macOS DARWIN_USER_TEMP_DIR deletes outright even when TMPDIR is /tmp.
+((tests++))
+darwin_find_base=""
+darwin_find_cleanup=""
+case "$(cd -P -- "$test_dir" && pwd -P)" in
+	/tmp|/tmp/*|/private/tmp|/private/tmp/*)
+		if [[ -d /dev/shm && -w /dev/shm ]]; then
+			darwin_find_base=$(mktemp -d /dev/shm/rm-safe-find-darwin.XXXXXX 2>/dev/null || true)
+			darwin_find_cleanup=$darwin_find_base
+		fi
+		;;
+	*)
+		darwin_find_base="$test_dir/darwin-find-case"
+		mkdir -p "$darwin_find_base"
+		;;
+esac
+if [[ -z $darwin_find_base ]]; then
+	echo "✓ find shadow Darwin DARWIN_USER_TEMP_DIR check skipped (no dir outside /tmp)"
+else
+	df_home="$darwin_find_base/home"
+	df_bin="$darwin_find_base/stub-bin"
+	df_real="$darwin_find_base/private/var/folders/ab/cd/T"
+	df_link="$darwin_find_base/var/folders/ab/cd/T"
+	mkdir -p "$df_home" "$df_bin" "$df_real/cr-x"
+	ln -s "$darwin_find_base/private/var" "$darwin_find_base/var"
+	cat >"$df_bin/uname" <<'STUB'
+#!/bin/sh
+echo Darwin
+STUB
+	cat >"$df_bin/getconf" <<STUB
+#!/bin/sh
+if [ "\$1" = "DARWIN_USER_TEMP_DIR" ]; then
+	printf '%s/\n' "$df_link"
+	exit 0
+fi
+exit 1
+STUB
+	chmod +x "$df_bin/uname" "$df_bin/getconf"
+	printf 'hi\n' >"$df_link/cr-x/f"
+	env -u RM_SAFE_TEMP_DIRS HOME="$df_home" TMPDIR=/tmp REAL_FIND="$real_find" \
+		PATH="$df_bin:$PATH_SAFE" "$FIND_SHIM" "$df_link/cr-x" -mindepth 1 -maxdepth 1 -type f -delete \
+		>"$darwin_find_base/out.txt" 2>"$darwin_find_base/err.txt"
+	df_rc=$?
+	df_trashed=$(find "$df_home/.Trash/files" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')
+	if [[ $df_rc -eq 0 && ! -e "$df_link/cr-x/f" && $df_trashed -eq 0 ]] \
+		&& ! grep -q -e 'is protected' -e 'moved to the Trash' "$darwin_find_base/err.txt"; then
+		echo "✓ find -delete removes files inside Darwin DARWIN_USER_TEMP_DIR outright"
+	else
+		echo "✗ find -delete failed in Darwin DARWIN_USER_TEMP_DIR (rc=$df_rc trashed=$df_trashed err=$(cat "$darwin_find_base/err.txt"))" >&2
+		((fails++))
+	fi
+	[[ -n $darwin_find_cleanup ]] && "$REAL_RM" -rf "$darwin_find_cleanup"
+fi
+
 shim_test_summary
