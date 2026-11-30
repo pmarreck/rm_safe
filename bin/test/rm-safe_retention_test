@@ -130,15 +130,18 @@ else
 	((fails++))
 fi
 
-# A lock held by a live maintainer makes another skip the day; a lock left by a dead one, and the
-# staging directory of a maintainer killed mid-run, are taken over and cleaned by the next run.
+# A lock held by a live maintainer makes another skip the day, and so does a fresh lock whose PID is
+# not written yet (its holder is between mkdir and writing it); a lock left by a dead maintainer,
+# and the staging directory of one killed mid-run, are taken over and cleaned by the next run.
 fresh
 ((tests++))
 old_entry locked31 31
 mkdir -p "$lock"
+maintain "$T"
+nopid_kept=$([[ -f $TRASH_FILES/locked31 && ! -e $stamp && $M_RC -eq 0 ]] && echo yes)
 printf '%s\n' "$$" >"$lock/pid"
 maintain "$T"
-live_kept=$([[ -f $TRASH_FILES/locked31 && ! -e $stamp && $M_RC -eq 0 ]] && echo yes)
+live_kept=$([[ $nopid_kept == yes && -f $TRASH_FILES/locked31 && ! -e $stamp && $M_RC -eq 0 ]] && echo yes)
 true &
 dead_pid=$!
 wait "$dead_pid"
@@ -150,7 +153,7 @@ if [[ $live_kept == yes && $M_RC -eq 0 && ! -e $TRASH_FILES/locked31 && ! -e $TR
 	stamp_is "$(utc "$T" %Y-%m-%d)"; then
 	echo "OK a live lock skips the day; a dead maintainer's lock and staging are taken over"
 else
-	printf 'FAIL locking (live kept=%s, rc=%s): %s\n' "$live_kept" "$M_RC" "$M_ERR" >&2
+	printf 'FAIL locking (no-PID kept=%s, live kept=%s, rc=%s): %s\n' "$nopid_kept" "$live_kept" "$M_RC" "$M_ERR" >&2
 	((fails++))
 fi
 

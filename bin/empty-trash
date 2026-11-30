@@ -181,8 +181,9 @@ lock_dir="$home_trash/.rm-safe-retention.lock"
 today=$(fmt_epoch "$now" %Y-%m-%d) || die "cannot format today's date; nothing deleted"
 done_today() { [[ -f $stamp_file && ! -L $stamp_file && $(cat "$stamp_file" 2>/dev/null) == "$today" ]]; }
 
-# Takes the lock unless a live maintainer holds it. A lock whose holder is gone, or that is over a
-# day old (its PID may have been reused), is taken over: safety never depends on the lock.
+# Takes the lock unless a live maintainer holds it. A lock under a minute old with no PID yet is
+# held (its holder is between mkdir and writing the PID). A lock whose holder is gone, or that is
+# over a day old (its PID may have been reused), is taken over: safety never depends on the lock.
 take_lock() {
 	local holder="" age
 	if mkdir "$lock_dir" 2>/dev/null; then
@@ -192,6 +193,9 @@ take_lock() {
 	[[ -d $lock_dir && ! -L $lock_dir ]] || return 1
 	holder=$(cat "$lock_dir/pid" 2>/dev/null)
 	age=$(($(date +%s) - $(mtime_of "$lock_dir" || echo 0)))
+	if [[ -z $holder ]] && ((age < 60)); then
+		return 1
+	fi
 	if [[ $holder =~ ^[0-9]+$ ]] && kill -0 "$holder" 2>/dev/null && ((age < 86400)); then
 		return 1
 	fi
