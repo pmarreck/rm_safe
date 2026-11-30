@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+
+# Size collection is optional during retention and bounded in subprocess count for
+# ordinary files. Real du supplies an external oracle for the reported sizes.
+SHIM_TEST_NAME=empty-trash-collection-test
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shim_test_lib.bash"
+source "$REPO_ROOT/bin/test/capture.bash"
+out="" err="" rc=""
+
+EMPTY_TRASH="$REPO_ROOT/bin/empty-trash"
+export EMPTY_TRASH_REAL_DU=$(command -v du)
+export EMPTY_TRASH_DU_CALLS="$test_dir/du-calls"
+stub_dir="$test_dir/stubs"
+mkdir -p "$stub_dir" || exit 1
+cat > "$stub_dir/du" <<'STUB'
+#!/bin/sh
+printf 'call\n' >> "$EMPTY_TRASH_DU_CALLS"
+if [ "${EMPTY_TRASH_BSD_DU:-0}" = 1 ]; then
+  for arg; do [ "$arg" != --null ] || exit 1; done
+fi
+exec "$EMPTY_TRASH_REAL_DU" "$@"
+STUB
+printf '#!/bin/sh\necho Linux\n' > "$stub_dir/uname"
+chmod +x "$stub_dir/du" "$stub_dir/uname"
+
+fixture() {
+	fx="$test_dir/$1"
+	home="$fx/home" xdg="$fx/xdg" trash="$fx/xdg/Trash"
+	mkdir -p "$home" "$trash/files" "$trash/info" || exit 1
+	: > "$EMPTY_TRASH_DU_CALLS"
+}
+run_et() {
+	capture env HOME="$home" XDG_DATA_HOME="$xdg" PATH="$stub_dir:$PATH_SAFE" \
+		RM_SAFE_MOUNTS_FILE=/dev/null RM_SAFE_VOLUMES_DIR=/dev/null/none \
+		RM_SAFE_RETENTION_DAYS=30 RM_SAFE_NOW=1800000000 TZ=UTC REAL_RM="$REAL_RM" "$EMPTY_TRASH" "$@"
+}
+
+((tests++))
+fixture retention
+mkdir -p "$trash/files/old/sub" "$trash/files/new/sub"
+printf 'old\n' > "$trash/files/old/sub/payload"
+printf 'new\n' > "$trash/files/new/sub/payload"
+printf '[Trash Info]\nPath=/fixture/old\nDeletionDate=2020-01-02T03:04:05\n' > "$trash/info/old.trashinfo"
+printf '[Trash Info]\nPath=/fixture/new\nDeletionDate=2027-01-14T03:04:05\n' > "$trash/info/new.trashinfo"
+run_et --retention
+if [[ $rc -eq 0 && ! -e $trash/files/old && -f $trash/files/new/sub/payload && ! -s $EMPTY_TRASH_DU_CALLS ]] &&
+	grep -rqs 'kind=directory size_kib=not_measured' "$trash/rm-safe-log"; then
+	echo "OK retention skips size traversal while expiring and logging only old entries"
+else
+	printf 'FAIL retention size traversal (rc=%s du_calls=%s): %s\n' "$rc" "$(wc -l < "$EMPTY_TRASH_DU_CALLS")" "$err" >&2
+	((fails++))
+fi
+
+for n in 8 16 32 64; do
+	((tests++))
+	fixture "files-$n"
+	for ((i = 0; i < n; i++)); do printf 'payload\n' > "$trash/files/file-$i"; done
+	run_et --dry-run
+	calls=$(wc -l < "$EMPTY_TRASH_DU_CALLS")
+	collection_fails=""
+	for ((i = 0; i < n; i++)); do
+		path="$trash/files/file-$i"
+		expected=$("$EMPTY_TRASH_REAL_DU" -sk -- "$path")
+		expected=${expected%%$'\t'*}
+		[[ -f $path && $out == *"$path"$'\tfile\t'"$expected KiB"* ]] || collection_fails+=" [$i]"
+	done
+	if [[ $rc -eq 0 && $calls -le 2 && -z $collection_fails ]]; then
+		echo "OK $n ordinary file sizes use $calls du processes and match per-entry du"
+	else
+		printf 'FAIL %s file sizes (rc=%s du_calls=%s): %s %s\n' "$n" "$rc" "$calls" "$collection_fails" "$err" >&2
+		((fails++))
+	fi
+done
+
+# Count each file operand separately even when two names share an inode. Directory
+# totals retain du's deduplication of hardlinks inside that one directory.
+for backend in native bsd; do
+	((tests++))
+	fixture "names-$backend"
+	mkdir -p "$trash/files/dir" "$fx/outside"
+	printf 'precious\n' > "$fx/outside/precious"
+	printf 'inside\n' > "$trash/files/dir/one"
+	ln "$trash/files/dir/one" "$trash/files/dir/two"
+	names=('space name' $'tab\tname' $'line\nname' '--option')
+	for name in "${names[@]}"; do printf 'payload\n' > "$trash/files/$name"; done
+	: > "$trash/files/empty"
+	printf '%16384s' payload > "$trash/files/large"
+	ln "$trash/files/space name" "$trash/files/hardlink"
+	ln -s "$fx/outside" "$trash/files/symlink"
+	if [[ $backend == bsd ]]; then export EMPTY_TRASH_BSD_DU=1; else export EMPTY_TRASH_BSD_DU=0; fi
+	run_et --dry-run
+	collection_fails=""
+	for path in "$trash/files"/*; do
+		expected=$("$EMPTY_TRASH_REAL_DU" -sk -- "$path")
+		expected=${expected%%$'\t'*}
+		if [[ -L $path ]]; then kind=symlink; elif [[ -d $path ]]; then kind=directory; else kind=file; fi
+		[[ $out == *"$path"$'\t'"$kind"$'\t'"$expected KiB"* ]] || collection_fails+=" [$path]"
+	done
+	if [[ $rc -eq 0 && -z $collection_fails && -f $fx/outside/precious ]]; then
+		echo "OK $backend du preserves sizes for byte-sensitive names, hardlinks, directories and symlinks"
+	else
+		printf 'FAIL %s du sizes (rc=%s): %s %s\n' "$backend" "$rc" "$collection_fails" "$err" >&2
+		((fails++))
+	fi
+done
+
+shim_test_summary

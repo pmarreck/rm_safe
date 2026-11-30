@@ -125,6 +125,11 @@ Every expired entry is logged before deletion as an `EXPIRE` line in
 `RM_SAFE_RETENTION_DAYS` to change the 30 days, or to `0` to turn expiry off.
 It needs no daemon or timer.
 
+Retention records `size_kib=not_measured` in its log, avoiding a recursive
+size walk of every expired directory before deletion. Interactive size reports
+batch ordinary files when GNU `du` is available; directory totals and the
+stock BSD `du` fallback retain per-entry measurements.
+
 Two expiry runs can never damage each other, or a concurrent `--undo`. Each
 entry is first renamed atomically into a private `.rm-safe-expiring.*`
 directory inside its own Trash, and only that directory is deleted. Whichever

@@ -292,7 +292,7 @@ matches() {
 # for a record whose entry is gone, which supplies its own date), unless --match or
 # --older-than keeps it.
 add_target() {
-	local path=$1 info=$2 line orig="" deleted="" ctime kind kib name
+	local path=$1 info=$2 line orig="" deleted="" ctime kind name
 	if [[ -n $info && -f $info && ! -L $info ]]; then
 		while IFS= read -r line || [[ -n $line ]]; do
 			case $line in
@@ -321,13 +321,12 @@ add_target() {
 		fi
 	fi
 	if [[ -L $path ]]; then kind=symlink; elif [[ -d $path ]]; then kind=directory; else kind=file; fi
-	kib=$(du -sk -- "$path" 2>/dev/null | awk '{print $1}')
 	T_PATH+=("$path")
 	T_INFO+=("$info")
 	T_ORIG+=("${orig:-N/A}")
 	T_DATE+=("${deleted:-unknown}")
 	T_KIND+=("$kind")
-	T_KIB+=("${kib:-0}")
+	T_KIB+=(0)
 	T_ROOT+=("$current_root")
 }
 
@@ -387,6 +386,44 @@ for ((r = 0; r < ${#ROOTS[@]}; r++)); do
 done
 
 count=${#T_PATH[@]}
+
+# Retention needs dates and exact targets, not a recursive size census before deletion.
+# For interactive runs, GNU du can measure all nondirectory operands in one process.
+# -l counts separate hardlinked file operands as separate per-entry du calls would;
+# directories keep their own invocation so hardlinks within a tree still count once.
+# NUL framing preserves tabs and newlines. Stock BSD du retains the portable path.
+measure_sizes() {
+	local i index slot=0 record kib path rest
+	local indexes=() batch=false
+	command -v du >/dev/null 2>&1 || return 0
+	if du -sk --null --files0-from=/dev/null >/dev/null 2>&1; then batch=true; fi
+	for ((i = 0; i < count; i++)); do
+		if [[ $batch == true && ${T_KIND[i]} != directory ]]; then
+			indexes+=("$i")
+			continue
+		fi
+		# Only the leading size field belongs to arithmetic, never a filename line.
+		kib=0
+		IFS=$'\t' read -r kib rest < <(du -sk -- "${T_PATH[i]}" 2>/dev/null) || kib=0
+		[[ $kib =~ ^[0-9]+$ ]] && T_KIB[i]=$kib
+	done
+	((${#indexes[@]} > 0)) || return 0
+	while IFS= read -r -d '' record; do
+		kib=${record%%$'\t'*} path=${record#*$'\t'}
+		[[ $kib =~ ^[0-9]+$ ]] || continue
+		# du can omit an operand that vanished or became unreadable. Its remaining
+		# records stay in input order; omitted entries retain their zero estimate.
+		while ((slot < ${#indexes[@]})); do
+			index=${indexes[slot]}
+			slot=$((slot + 1))
+			if [[ ${T_PATH[index]} == "$path" ]]; then T_KIB[index]=$kib; break; fi
+		done
+	done < <(
+		for index in "${indexes[@]}"; do printf '%s\0' "${T_PATH[index]}"; done |
+			du -sk -l --null --files0-from=- 2>/dev/null
+	)
+}
+[[ $retention == true ]] || measure_sizes
 total_kib=0
 for ((i = 0; i < count; i++)); do total_kib=$((total_kib + T_KIB[i])); done
 summary="$count item(s), $total_kib KiB, from ${#ROOTS[@]} Trash(es)"
@@ -443,8 +480,10 @@ action=EMPTY_TRASH suffix=empty-trash
 [[ $retention != true ]] || action=EXPIRE suffix=expire
 if ((count > 0)); then
 	lines=$(for ((i = 0; i < count; i++)); do
+		kib=${T_KIB[i]}
+		[[ $retention != true ]] || kib=not_measured
 		printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$log_stamp" "$user_name" "$action" "${T_ORIG[i]}" "${T_PATH[i]}" \
-			"kind=${T_KIND[i]} size_kib=${T_KIB[i]} trashed=${T_DATE[i]}"
+			"kind=${T_KIND[i]} size_kib=$kib trashed=${T_DATE[i]}"
 	done)
 	write_fragment "$suffix" "$lines" || die "cannot write the Trash log in $log_root; nothing deleted"
 fi
