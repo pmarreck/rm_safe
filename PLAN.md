@@ -6,7 +6,6 @@ Open work in priority order. Completed items retire to docs/PLAN_LOG.md; backgro
 
 
 
-- [x] Add an `unlink` shadow that follows the same rules as rm (Peter 2026-11-29): one non-directory operand, routed through the rm shim; packaged, documented, tested. (done 2026-11-29 22:23 EST)
 - [x] Should a flag (`--force --confirm`, or `--force`) or a variable move protected paths to the Trash without a prompt? Answer: no new override (Peter, 2026-11-30, taking the recommendation): plain rm rejects --confirm, macOS rm has no long options, and long-option scripts type --force. Protected paths stay three-tier: refused, confirmed at a terminal, or OBLITERATE=1 (permanent); routine maintenance areas leave the protected list instead. (done 2026-11-30 01:01 EST)
 - [x] Narrow protection: entries inside /var/cache, /var/log and /var/tmp go to the Trash like anything else (the directories themselves, /var/lib, /etc, /usr and /nix/store stay protected); protect macOS's /private/etc and /private/var aliases, which lexical matching missed; the -f refusal names the real ways out; RM_SAFE_SYSTEM_ROOT test seam so all of it is tested on fixtures. Both implementations. (done 2026-11-30 01:08 EST)
 - [x] Add a cross-platform (macOS, Linux) empty-trash command so agents never rm the Trash (Peter 2026-11-29, via the orchestrator): home and volume Trashes, logged targets, --dry-run, optional --older-than, no symlink following, fixture-only tests; docs say agents ask Peter before running it. (done 2026-11-30 01:12 EST)
@@ -17,6 +16,8 @@ Open work in priority order. Completed items retire to docs/PLAN_LOG.md; backgro
 - [ ] Large-Trash performance (~199K entries in the real Trash): agentconf measured 2.3 s to trash an empty file and 6 s for a small directory at 0a67398 (Hulk profiled it; report queued for handoff), and empty-trash's per-entry bash loop takes hours to collect (a dry run exceeded 55 minutes; the first live retention run started 14:10 on 2026-11-30). Profile and make both proportional to the work, not to the Trash size.
 - [x] Make the aarch64-darwin Nix checks build: the flake's bash-3.2.57 fails to link with the current Darwin clang (m4max and GitHub macos-latest), so checks.aarch64-darwin.tests and the GitHub macOS job never reach the tests. Answer: on macOS configure builds bash's bundled termcap, whose globals readline also defines, and clang's default -fno-common makes that a duplicate symbol; -fcommon fixes it. checks.aarch64-darwin.tests passes on m4max (the package already built). (done 2026-11-30 14:52 EST)
 - [x] 30-day retention: once a day a normal rm-safe run forks `empty-trash --retention`, which expires Trash entries and log fragments older than RM_SAFE_RETENTION_DAYS (default 30), deleting through atomic renames into a private staging dir so it never races --undo; lock only dedupes; injectable clock; fixture-only tests (inbox 2026-11-30). Detached with every inherited descriptor closed; host volumes only under the account's own HOME; RM_SAFE_NOW refused without forged volume sources. (done 2026-11-30 14:21 EST)
+
+- [x] RM_SAFE_NOTICE=0 lets a caller mute the rm shim's outcome notices (tiffz request for the owner, 2026-11-30; their silent-stderr tests broke); errors, refusals and the OBLITERATE warning still print. Commit 367e84c. (done 2026-11-30 15:00 EST)
 
 ## Decisions for Peter
 
