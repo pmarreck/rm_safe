@@ -5,14 +5,14 @@ Open work in priority order. Completed items retire to docs/PLAN_LOG.md; backgro
 ## Active
 
 
-- [x] Make Mechatron Prime CI build rm_safe: every push failed at stage target-manifest because `.mechatron-prime/targets` was missing; add the manifest and the canonical badge, push, and confirm PASSING (inbox 2026-11-29). Run for 9c7476a: success on all three targets; badge PASSING. (done 2026-11-29 21:55 EST; commit 9c7476a)
 
 - [x] Protected paths and immutable files are refused even with -f; -f no longer moves them to the Trash (Peter 2026-11-29, from a side agent's finding). Both implementations. (done 2026-11-29 22:17 EST)
 - [x] Add an `unlink` shadow that follows the same rules as rm (Peter 2026-11-29): one non-directory operand, routed through the rm shim; packaged, documented, tested. (done 2026-11-29 22:23 EST)
 - [x] Should a flag (`--force --confirm`, or `--force`) or a variable move protected paths to the Trash without a prompt? Answer: no new override (Peter, 2026-11-30, taking the recommendation): plain rm rejects --confirm, macOS rm has no long options, and long-option scripts type --force. Protected paths stay three-tier: refused, confirmed at a terminal, or OBLITERATE=1 (permanent); routine maintenance areas leave the protected list instead. (done 2026-11-30 01:01 EST)
 - [x] Narrow protection: entries inside /var/cache, /var/log and /var/tmp go to the Trash like anything else (the directories themselves, /var/lib, /etc, /usr and /nix/store stay protected); protect macOS's /private/etc and /private/var aliases, which lexical matching missed; the -f refusal names the real ways out; RM_SAFE_SYSTEM_ROOT test seam so all of it is tested on fixtures. Both implementations. (done 2026-11-30 01:08 EST)
 - [x] Add a cross-platform (macOS, Linux) empty-trash command so agents never rm the Trash (Peter 2026-11-29, via the orchestrator): home and volume Trashes, logged targets, --dry-run, optional --older-than, no symlink following, fixture-only tests; docs say agents ask Peter before running it. (done 2026-11-30 01:12 EST)
-- [ ] Ask Peter: may agents run empty-trash unprompted, and should it prune rm-safe-log (an earlier note measured 178 MB) with a retention option? Until he decides, the docs say ask first and the log is kept.
+- [x] May agents run empty-trash unprompted? Answer: no; agents run it only when Peter asks (Peter, 2026-11-30, via the orchestrator). The README's "ask first" wording stands, and the canonical agent brief says the same. (done 2026-11-30 13:22 EST)
+- [ ] Ask Peter (pending with the orchestrator): should rm-safe-log, which grows without bound (an earlier note measured 178 MB), be pruned, by empty-trash or a separate retention option? Until he decides, the log is kept.
 
 ## Decisions for Peter
 
