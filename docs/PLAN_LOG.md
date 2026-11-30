@@ -44,3 +44,8 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 - [x] [Active] Guard bin/rm's `# rm override shim:` header (first KiB) with a test; the dotfiles agent hook identifies the shim by it (inbox 2026-11-29). (done 2026-11-29 21:23 EST; commit cacde61)
 - [x] [Active] Split rm-safe_test (564 code lines) so each suite stays under 500; the outright-deletion and notice tests became rm-safe_zones_test. (done 2026-11-29 21:23 EST; commit ef0257b)
 - [x] [Active] Stop the outright-delete Trash zone from bypassing protection: `rm -r` of Trash/files, Trash/info or Trash/rm-safe-log permanently deleted the whole Trash or the undo log with no prompt and exit 0, in both implementations (found 2026-11-29; regression from the Trash-zone change). (done 2026-11-29 21:31 EST; commit 95833ed)
+
+## Retired 2026-11-30
+
+- [x] [Active] Exit non-zero when a protected path is refused (the LuaJIT implementation exited 0) and stop rm-safe.bash aborting on `REPLY: unbound variable` when no tty can answer a prompt (inbox 2026-10-13; abort found 2026-11-29). (done 2026-11-29 21:31 EST; commit 95833ed)
+- [x] [Active] Accept the GNU rm long options callers pass (`--one-file-system`, `--preserve-root[=all]`) without weakening them, and name an unrecognized long option correctly instead of `--` (inbox 2026-10-13). Also: "/" is refused even with -f, and --no-preserve-root is refused. (done 2026-11-29 21:42 EST; commit d86f56d)

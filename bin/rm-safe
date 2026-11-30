@@ -766,10 +766,25 @@ local opts = {
 	preserve_root_all = false, -- GNU --preserve-root=all
 }
 
+-- Matching is lexical, so macOS's real /private/etc and /private/var are listed beside the /etc
+-- and /var symlinks that point at them.
 local PREFIX_PROTECTED = {
 	"/root", "/etc", "/var", "/usr", "/bin", "/sbin", "/lib", "/opt", "/nix/store",
-	"/System", "/Library",
+	"/System", "/Library", "/private/etc", "/private/var",
 }
+
+-- Entries inside these routine maintenance areas go to the Trash like anything else (owner
+-- decision 2026-11-30): jobs that clear caches and old logs must not need OBLITERATE=1. The
+-- directories themselves stay protected.
+local MAINTENANCE_DIRS = {
+	"/var/cache", "/var/log", "/var/tmp", "/private/var/cache", "/private/var/log", "/private/var/tmp",
+}
+
+-- RM_SAFE_SYSTEM_ROOT (for tests) also applies the system patterns under a fixture root, so the
+-- protected list can be checked without a real system file as an operand. It only adds
+-- protection; the real system's stays in force.
+local SYSTEM_ROOT = (os.getenv("RM_SAFE_SYSTEM_ROOT") or ""):gsub("/+$", "")
+if SYSTEM_ROOT == "" then SYSTEM_ROOT = nil end
 
 local EXACT_PROTECTED = {
 	"/", "/*", "/home/*", "/Users/*", "/var/tmp",
@@ -1237,20 +1252,10 @@ local function is_inside_darwin_temp(path)
 	return full:sub(1, #dtemp + 1) == dtemp .. "/"
 end
 
-local function is_protected(path)
-	-- Protect the entire log fragments subtree, not just one file.
-	if path == TRASH_BASE_DIR or path == TRASH_FILES_DIR or path == TRASH_INFO_DIR then
-		return true
-	end
-	if LOG_DIR ~= "" and (path == LOG_DIR or path:sub(1, #LOG_DIR + 1) == LOG_DIR .. "/") then
-		return true
-	end
-
-	-- macOS's per-user system temp directory lives under /var/folders/<id>/T; items
-	-- strictly inside it are disposable temp files, not protected /var system files,
-	-- even when RM_SAFE_TEMP_DIRS excludes it so they go to the Trash.
-	if is_inside_darwin_temp(path) then
-		return false
+-- The system locations: PATH is an absolute path in the system's own terms.
+local function system_protected(path)
+	for _, dir in ipairs(MAINTENANCE_DIRS) do
+		if path:sub(1, #dir + 1) == dir .. "/" then return false end
 	end
 
 	for _, pattern in ipairs(EXACT_PROTECTED) do
@@ -1276,6 +1281,32 @@ local function is_protected(path)
 		end
 	end
 
+	return false
+end
+
+local function is_protected(path)
+	-- Protect the entire log fragments subtree, not just one file.
+	if path == TRASH_BASE_DIR or path == TRASH_FILES_DIR or path == TRASH_INFO_DIR then
+		return true
+	end
+	if LOG_DIR ~= "" and (path == LOG_DIR or path:sub(1, #LOG_DIR + 1) == LOG_DIR .. "/") then
+		return true
+	end
+
+	-- macOS's per-user system temp directory lives under /var/folders/<id>/T; items
+	-- strictly inside it are disposable temp files, not protected /var system files,
+	-- even when RM_SAFE_TEMP_DIRS excludes it so they go to the Trash.
+	if is_inside_darwin_temp(path) then
+		return false
+	end
+
+	if system_protected(path) then return true end
+	if SYSTEM_ROOT then
+		if path == SYSTEM_ROOT then return true end
+		if path:sub(1, #SYSTEM_ROOT + 1) == SYSTEM_ROOT .. "/" then
+			return system_protected(path:sub(#SYSTEM_ROOT + 1))
+		end
+	end
 	return false
 end
 
@@ -1650,7 +1681,7 @@ local function trash_item(item)
 	-- caller must be able to tell the path was not removed. (Declining an -i question is not.)
 	if is_protected(abs_path) then
 		if opts.force then
-			stderr_write("rm-safe: '" .. item .. "' is protected; not removed (-f does not override protection)\n")
+			stderr_write("rm-safe: '" .. item .. "' is protected; not removed (-f does not override protection; confirm at a terminal without -f, or delete permanently with OBLITERATE=1 rm)\n")
 			log_action("SKIP_PROTECTED", abs_path)
 			return false
 		end

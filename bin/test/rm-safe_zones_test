@@ -126,17 +126,18 @@ fi
 
 # Even when RM_SAFE_TEMP_DIRS excludes DARWIN_USER_TEMP_DIR (so Trash mode runs), files
 # strictly inside a /var/... DARWIN_USER_TEMP_DIR are not refused by the /var protection
-# prefix, while the directory root itself and siblings under /var stay protected.
+# prefix, while the directory root itself and siblings under /var stay protected. The /var tree
+# is a fixture under RM_SAFE_SYSTEM_ROOT (the protected patterns apply under it too), so no
+# real system path is an operand and no writable /var is needed.
 ((tests++))
-if [[ ! -d /var/tmp || ! -w /var/tmp ]]; then
-	skip_test "Darwin /var protection exemption" "/var/tmp is not writable in this environment"
-else
-	var_dtemp=$(mktemp -d /var/tmp/rm-safe-dprot.XXXXXX)
-	var_sib=$(mktemp -d /var/tmp/rm-safe-dsib.XXXXXX)
+{
+	var_root="$TEST_DIR/var-prot-root"
+	var_dtemp="$var_root/var/folders/ab/cd/T"
+	var_sib="$var_root/var/folders/ab/cd/T-sibling"
 	var_home="$TEST_DIR/var-prot-home"
 	var_bin="$TEST_DIR/var-prot-bin"
 	var_ovr="$TEST_DIR/var-prot-ovr"
-	mkdir -p "$var_home" "$var_bin" "$var_ovr"
+	mkdir -p "$var_dtemp" "$var_sib" "$var_home" "$var_bin" "$var_ovr"
 	cat >"$var_bin/uname" <<'STUB'
 #!/bin/sh
 echo Darwin
@@ -153,11 +154,12 @@ STUB
 	printf 'ok\n' > "$var_dtemp/child.txt"
 	printf 'sib\n' > "$var_sib/sib.txt"
 	var_path="$BIN_DIR:$var_bin:$BASH_DIR:$REPO_ROOT/bin:$HOST_PATH"
-	capture env RM_SAFE_TEMP_DIRS="$var_ovr" HOME="$var_home" TMPDIR=/tmp PATH="$var_path" rm-safe "$var_dtemp/child.txt"
+	var_env=(env RM_SAFE_SYSTEM_ROOT="$var_root" RM_SAFE_TEMP_DIRS="$var_ovr" HOME="$var_home" TMPDIR=/tmp PATH="$var_path")
+	capture "${var_env[@]}" rm-safe "$var_dtemp/child.txt"
 	vp_child_rc=$rc vp_child_err=$err
-	capture no_ctty env RM_SAFE_TEMP_DIRS="$var_ovr" HOME="$var_home" TMPDIR=/tmp PATH="$var_path" rm-safe -r "$var_dtemp"
+	capture no_ctty "${var_env[@]}" rm-safe -r "$var_dtemp"
 	vp_root_err=$err
-	capture no_ctty env RM_SAFE_TEMP_DIRS="$var_ovr" HOME="$var_home" TMPDIR=/tmp PATH="$var_path" rm-safe "$var_sib/sib.txt"
+	capture no_ctty "${var_env[@]}" rm-safe "$var_sib/sib.txt"
 	vp_sib_err=$err
 	if [[ $vp_child_rc -eq 0 && ! -e $var_dtemp/child.txt && -f $var_home/.Trash/files/child.txt &&
 		$vp_child_err != *"is protected"* &&
@@ -169,8 +171,7 @@ STUB
 			"$vp_child_rc" "$vp_child_err" "$vp_root_err" "$vp_sib_err" >&2
 		((fails++))
 	fi
-	"$REAL_RM" -rf "$var_dtemp" "$var_sib"
-fi
+}
 
 # With RM_SAFE_NOTICE=1, which the rm shim sets, stderr says what actually happened: one line
 # for Trash moves, one for deletions inside a temp directory and one for entries already in

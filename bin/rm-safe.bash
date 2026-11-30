@@ -123,11 +123,25 @@ HAS_GIO=false
 HAS_TRASHPUT=false
 HAS_PRINTF_TIME=false
 
-# Protection rules
+# Protection rules. Matching is lexical, so macOS's real /private/etc and /private/var are
+# listed beside the /etc and /var symlinks that point at them.
 readonly -a PREFIX_PROTECTED=(
 	"/root" "/etc" "/var" "/usr" "/bin" "/sbin" "/lib" "/opt" "/nix/store"
-	"/System" "/Library"
+	"/System" "/Library" "/private/etc" "/private/var"
 )
+
+# Entries inside these routine maintenance areas go to the Trash like anything else (owner
+# decision 2026-11-30): jobs that clear caches and old logs must not need OBLITERATE=1. The
+# directories themselves stay protected.
+readonly -a MAINTENANCE_DIRS=(
+	"/var/cache" "/var/log" "/var/tmp" "/private/var/cache" "/private/var/log" "/private/var/tmp"
+)
+
+# RM_SAFE_SYSTEM_ROOT (for tests) also applies the system patterns under a fixture root, so the
+# protected list can be checked without a real system file as an operand. It only adds
+# protection; the real system's stays in force.
+SYSTEM_ROOT=${RM_SAFE_SYSTEM_ROOT:-}
+while [[ $SYSTEM_ROOT == */ ]]; do SYSTEM_ROOT=${SYSTEM_ROOT%/}; done
 
 readonly -a EXACT_PROTECTED=(
 	"/" "/*" "/home/*" "/Users/*" "/var/tmp"
@@ -769,6 +783,21 @@ is_protected() {
 		return 1
 	fi
 
+	system_protected "$path" && return 0
+	if [[ -n $SYSTEM_ROOT ]]; then
+		[[ $path == "$SYSTEM_ROOT" ]] && return 0
+		[[ $path == "$SYSTEM_ROOT"/* ]] && { system_protected "${path#"$SYSTEM_ROOT"}"; return; }
+	fi
+	return 1
+}
+
+# The system locations: PATH is an absolute path in the system's own terms.
+system_protected() {
+	local path=$1 dir pattern prefix
+	for dir in "${MAINTENANCE_DIRS[@]}"; do
+		[[ $path == "$dir"/* ]] && return 1
+	done
+
 	# Check exact patterns
 	for pattern in "${EXACT_PROTECTED[@]}"; do
 		if [[ $pattern == *"/*" && $pattern != "/*" ]]; then
@@ -1324,7 +1353,7 @@ trash_item() {
 	# caller must be able to tell the path was not removed. (Declining an -i question is not.)
 	if is_protected "$abs_path"; then
 		if [[ ${FORCE:-false} == true ]]; then
-			echo "rm-safe: '$item' is protected; not removed (-f does not override protection)" >&2
+			echo "rm-safe: '$item' is protected; not removed (-f does not override protection; confirm at a terminal without -f, or delete permanently with OBLITERATE=1 rm)" >&2
 			log_action "SKIP_PROTECTED" "$abs_path"
 			return 1
 		fi

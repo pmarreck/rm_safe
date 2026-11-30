@@ -50,11 +50,14 @@ reset_trash
 force_fails=""
 printf 'logged\n' > "$WORK_DIR/force-logged"
 run_cmd "$WORK_DIR/force-logged"
-for target in "$TRASH_INFO" "$LOG_DIR"; do
-	run_cmd -rf "$target"
-	if [[ $RM_RC -eq 0 || $RM_ERR != *"'$target' is protected"* || ! -d $target || -e $TRASH_FILES/${target##*/} ]]; then
-		force_fails+=" [-rf $target: rc=$RM_RC $RM_ERR]"
-	fi
+for flags in -rf "-r --force"; do
+	for target in "$TRASH_INFO" "$LOG_DIR"; do
+		# shellcheck disable=SC2086 # flags is two words on purpose.
+		run_cmd $flags "$target"
+		if [[ $RM_RC -eq 0 || $RM_ERR != *"'$target' is protected"*"OBLITERATE=1 rm"* || ! -d $target || -e $TRASH_FILES/${target##*/} ]]; then
+			force_fails+=" [$flags $target: rc=$RM_RC $RM_ERR]"
+		fi
+	done
 done
 immutable_bin="$TEST_DIR/immutable-bin"
 mkdir -p "$immutable_bin"
@@ -71,6 +74,56 @@ if [[ -z $force_fails ]]; then
 	echo "OK -f refuses protected paths and immutable files instead of moving them"
 else
 	printf 'FAIL -f overrode protection:%s\n' "$force_fails" >&2
+	((fails++))
+fi
+
+# The protected list, checked on a fixture system root (RM_SAFE_SYSTEM_ROOT applies the patterns
+# under it as well), so no real system file is ever an operand. Entries inside /var/cache,
+# /var/log and /var/tmp go to the Trash like anything else (owner decision 2026-11-30); those
+# directories themselves, the rest of /var, /etc, /usr, /opt and /nix/store stay protected, and
+# so do macOS's /private/etc and /private/var aliases. With -f a protected path is refused
+# without a prompt.
+reset_trash
+((tests++))
+sysroot="$TEST_DIR/sysroot"
+prot_fails=""
+classify_protected() { # trashed|protected KIND(file|dir) PATH-under-the-fixture-root
+	local want=$1 kind=$2 path="$sysroot$3" got
+	if [[ $kind == dir ]]; then mkdir -p "$path/inner"; else mkdir -p "$(dirname "$path")"; printf 'x\n' >"$path"; fi
+	RM_SAFE_SYSTEM_ROOT="$sysroot" run_cmd_no_ctty -rf "$path"
+	if [[ $RM_RC -eq 0 && ! -e $path ]]; then
+		got=trashed
+	elif [[ $RM_RC -ne 0 && -e $path && $RM_ERR == *"is protected"* ]]; then
+		got=protected
+	else
+		got="neither (rc=$RM_RC: $RM_ERR)"
+	fi
+	[[ $got == "$want" ]] || prot_fails+=" [$3: want $want, got $got]"
+}
+classify_protected trashed file /var/cache/app/blob
+classify_protected trashed dir /var/cache/app
+classify_protected trashed file /var/log/old.log
+classify_protected trashed file /var/log/nested/deep/x.log
+classify_protected trashed file /var/tmp/scratch
+classify_protected trashed file /private/var/log/system.log.1
+classify_protected trashed file /private/var/tmp/scratch
+classify_protected trashed file /home/someone/notes.txt
+classify_protected protected dir /var/cache
+classify_protected protected dir /var/log
+classify_protected protected dir /var/tmp
+classify_protected protected file /var/lib/db/data
+classify_protected protected file /var/spool/job
+classify_protected protected file /etc/hosts
+classify_protected protected file /usr/share/doc/x
+classify_protected protected file /opt/app/x
+classify_protected protected file /nix/store/abc-pkg/bin/x
+classify_protected protected file /private/etc/hosts
+classify_protected protected file /private/var/db/x
+classify_protected protected dir /private/var
+if [[ -z $prot_fails ]]; then
+	echo "OK protection: maintenance areas go to the Trash; system locations and macOS aliases stay protected"
+else
+	printf 'FAIL protected list:%s\n' "$prot_fails" >&2
 	((fails++))
 fi
 
