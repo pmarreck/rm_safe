@@ -153,20 +153,11 @@ STUB
 	printf 'ok\n' > "$var_dtemp/child.txt"
 	printf 'sib\n' > "$var_sib/sib.txt"
 	var_path="$BIN_DIR:$var_bin:$BASH_DIR:$REPO_ROOT/bin:$HOST_PATH"
-	_no_ctty() {
-		if command -v setsid >/dev/null 2>&1; then
-			setsid "$@" </dev/null
-		elif command -v perl >/dev/null 2>&1; then
-			perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' -- "$@" </dev/null
-		else
-			"$@" </dev/null
-		fi
-	}
 	capture env RM_SAFE_TEMP_DIRS="$var_ovr" HOME="$var_home" TMPDIR=/tmp PATH="$var_path" rm-safe "$var_dtemp/child.txt"
 	vp_child_rc=$rc vp_child_err=$err
-	capture _no_ctty env RM_SAFE_TEMP_DIRS="$var_ovr" HOME="$var_home" TMPDIR=/tmp PATH="$var_path" rm-safe -r "$var_dtemp"
+	capture no_ctty env RM_SAFE_TEMP_DIRS="$var_ovr" HOME="$var_home" TMPDIR=/tmp PATH="$var_path" rm-safe -r "$var_dtemp"
 	vp_root_err=$err
-	capture _no_ctty env RM_SAFE_TEMP_DIRS="$var_ovr" HOME="$var_home" TMPDIR=/tmp PATH="$var_path" rm-safe "$var_sib/sib.txt"
+	capture no_ctty env RM_SAFE_TEMP_DIRS="$var_ovr" HOME="$var_home" TMPDIR=/tmp PATH="$var_path" rm-safe "$var_sib/sib.txt"
 	vp_sib_err=$err
 	if [[ $vp_child_rc -eq 0 && ! -e $var_dtemp/child.txt && -f $var_home/.Trash/files/child.txt &&
 		$vp_child_err != *"is protected"* &&
@@ -250,6 +241,35 @@ if [[ $trash_first_rc -eq 0 && -n $trash_entry && $trash_info_before -eq 0 && $t
 	echo "OK removing a Trash entry deletes it and its record"
 else
 	printf 'FAIL Trash entry removal (first=%s entry=%s info-before=%s second=%s)\n' "$trash_first_rc" "$trash_entry" "$trash_info_before" "$trash_second_rc" >&2
+	((fails++))
+fi
+
+# The Trash's own directories are protected, not Trash entries: deleting Trash/files, Trash/info
+# or the rm-safe log directory outright would empty the whole Trash or erase the undo log. With
+# no terminal to confirm, each is refused with a non-zero exit, and even -f (which forces a
+# protected path into the Trash) never deletes the entries they hold.
+reset_trash
+((tests++))
+printf 'structure-payload\n' > "$WORK_DIR/structure.txt"
+run_cmd "$WORK_DIR/structure.txt"
+structure_fails=""
+for target in "$TRASH_FILES" "$TRASH_INFO" "$LOG_DIR" "$TRASH_FILES/"; do
+	run_cmd_no_ctty -r "$target"
+	if [[ $RM_RC -eq 0 || $RM_ERR != *"is protected"* || ! -d ${target%/} ]]; then
+		structure_fails+=" [-r $target: rc=$RM_RC $RM_ERR]"
+	fi
+done
+structure_entry=$(find "$TRASH_FILES" -mindepth 1 -maxdepth 1 | head -n 1)
+structure_info="$TRASH_INFO/${structure_entry##*/}.trashinfo"
+[[ -n $structure_entry && -f $structure_info ]] && read_all_logs | grep -q TRASH_MANUAL || structure_fails+=" [-r lost the entry, record or log]"
+for target in "$TRASH_FILES" "$TRASH_INFO"; do
+	run_cmd_no_ctty -rf "$target"
+	grep -rqs '^structure-payload$' "$TRASH_BASE" || structure_fails+=" [-rf $target deleted the entry: rc=$RM_RC $RM_ERR]"
+done
+if [[ -z $structure_fails ]]; then
+	echo "OK the Trash's own directories are protected, not deleted outright"
+else
+	printf 'FAIL Trash directories deleted outright:%s\n' "$structure_fails" >&2
 	((fails++))
 fi
 

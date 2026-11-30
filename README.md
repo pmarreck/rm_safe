@@ -11,11 +11,11 @@ guidance for macOS, common Linux sudoers setups, and NixOS.
 Features
 - Moves files/directories to OS trash (XDG trash on Linux, Finder Trash on macOS).
 - Moves verified-empty directories invoked through `rmdir` to Trash too.
-- Deletes outright, without logging, anything strictly inside the system temp directory (`$TMPDIR`, `/tmp`, and on macOS `DARWIN_USER_TEMP_DIR`; `RM_SAFE_TEMP_DIRS`, colon-separated, replaces that list) or already in the Trash. Temporary files are disposable, and removing a Trash entry means it; its `.trashinfo` record goes with it. Directories still need `-r`, a symlink is removed without its target, and the check uses the real parent directory, so `..` and symlinked parents cannot move a path into or out of a zone.
+- Deletes outright, without logging, anything strictly inside the system temp directory (`$TMPDIR`, `/tmp`, and on macOS `DARWIN_USER_TEMP_DIR`; `RM_SAFE_TEMP_DIRS`, colon-separated, replaces that list) or already in the Trash (its entries and their records, not the Trash's own `files/`, `info/` and log directories). Temporary files are disposable, and removing a Trash entry means it; its `.trashinfo` record goes with it. Directories still need `-r`, a symlink is removed without its target, and the check uses the real parent directory, so `..` and symlinked parents cannot move a path into or out of a zone.
 - Converts a restricted terminal `find -delete` expression into safe Trash moves.
 - Requires explicit confirmation before `truncate` shrinks an existing file.
 - Requires explicit confirmation before `dd` writes to an existing `of=` target.
-- Refuses to touch protected locations (`/`, `/etc`, `/nix/store`, etc.).
+- Refuses to touch protected locations (`/`, `/etc`, `/nix/store`, the Trash's own `files/`, `info/` and log directories, etc.) unless confirmed at a terminal or forced with `-f`, which moves them to the Trash. A refusal exits non-zero, so a caller can tell the path was not removed; declining an `-i` question exits 0, as in GNU rm. Without a terminal, every confirmation answers no.
 - Works with sudo via a wrapper, not shell aliases.
 - Restores manual trash entries with `--undo` or `--undo-picker` (gum or fzf).
 - Prints the Trash action log, newest first, with `--log`, or only the newest N entries with `--log=N`. A plain `--log` refuses a log of more than 10,000 entries (`RM_SAFE_LOG_LIMIT` changes the limit).
@@ -101,6 +101,7 @@ Files
 - `bin/dd` — wrapper shim: forecasts writes to an existing `of=` target and requires `--confirm`; it then delegates unchanged to real `dd` with that private switch removed.
 - `bin/test/rm-safe_test` — log, undo/restore and picker tests.
 - `bin/test/rm-safe_zones_test` — outright deletion (temp directories, entries already in a Trash) and the stderr notice.
+- `bin/test/rm-safe_cli_test` — argument handling and exit status: refusals exit non-zero, terminal declines, GNU long options.
 - `bin/test/rm-safe_atomicity_test` — concurrent, occupied-name and cross-device Trash placement/restore.
 - `bin/test/rm_override_test` — rm shim tests; `find_shim_test` and `resize_shim_test` cover the rmdir/find and truncate/dd shadows.
 - `bin/test/impl-suites` and `bin/test/shim-suites` run every suite that sources `rm_safe_test_lib.bash` or `shim_test_lib.bash`.
@@ -196,7 +197,7 @@ Testing
 - Run all lanes (luajit / bash-4+ / bash-3.2): `bin/test/run-all`. The bash 3.2 lane runs `rm-safe.bash` and every shim under bash 3.2, as macOS `/bin/bash` would. macOS supplies that bash; elsewhere the flake builds GNU bash 3.2.57 (`nix build .#bash32`), which the Nix check and devShell name in `RM_SAFE_BASH32` and a plain run builds itself. Without a bash 3.2 the lane fails rather than skips.
 - Shims: `bin/test/rm_override_test`, `find_shim_test`, `resize_shim_test` (all: `bin/test/shim-suites`)
 - Main tool: `bin/rm-safe --test`
-- Undo/restore and outright deletion: `bin/test/rm-safe_test`, `bin/test/rm-safe_zones_test`, `bin/test/rm-safe_atomicity_test` (all: `bin/test/impl-suites`)
+- Undo/restore, outright deletion and arguments: `bin/test/rm-safe_test`, `bin/test/rm-safe_zones_test`, `bin/test/rm-safe_cli_test`, `bin/test/rm-safe_atomicity_test` (all: `bin/test/impl-suites`)
 
 License
 - MIT (see LICENSE)

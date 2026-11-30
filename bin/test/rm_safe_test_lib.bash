@@ -193,6 +193,31 @@ run_cmd_no_tty() {
 	RM_RC="$rc"
 }
 
+# Runs a command with no controlling terminal, so /dev/tty cannot be opened and every prompt
+# answers no: setsid, else perl's POSIX::setsid. Without either it runs the command only when
+# this process has no terminal already (as in the Nix build sandbox); otherwise it returns 125
+# rather than let a prompt wait on the developer's terminal.
+no_ctty() {
+	if command -v setsid >/dev/null 2>&1; then
+		setsid -w "$@" </dev/null
+	elif command -v perl >/dev/null 2>&1; then
+		perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' -- "$@" </dev/null
+	elif ! { : </dev/tty; } 2>/dev/null; then
+		"$@" </dev/null
+	else
+		echo "no_ctty: no setsid or perl to detach from the terminal" >&2
+		return 125
+	fi
+}
+
+run_cmd_no_ctty() {
+	local out err rc
+	capture no_ctty env HOME="$HOME_DIR" XDG_DATA_HOME="$XDG_DIR" PATH="$PATH_BASE" rm-safe "$@"
+	RM_OUT="$out"
+	RM_ERR="$err"
+	RM_RC="$rc"
+}
+
 run_cmd_expect() {
 	local path_override=$1
 	local cmd_args=$2

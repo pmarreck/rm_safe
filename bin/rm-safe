@@ -1507,6 +1507,10 @@ local function volume_trash_zone(full)
 	return nil
 end
 
+-- A Trash's own directories are not Trash entries: deleting files/ or info/ outright would empty
+-- the whole Trash, and deleting rm-safe-log/ would erase the undo log. They stay protected.
+local TRASH_STRUCTURE = { files = true, info = true, ["rm-safe-log"] = true }
+
 -- The zone strictly containing ITEM, judged by its real parent directory so ".." and symlinked
 -- parents cannot move a path in or out, and a final symlink is the link itself, not its target.
 -- A zone of "/" never matches: no canonical path starts with "//".
@@ -1515,12 +1519,14 @@ local function delete_zone(item)
 	local parent = real_dir(dirname(abs))
 	if not parent then return nil end
 	local full = path_join(parent, basename(abs))
+	local found = nil
 	for _, zone in ipairs(delete_zones()) do
-		if full:sub(1, #zone.path + 1) == zone.path .. "/" then return zone, full end
+		if full:sub(1, #zone.path + 1) == zone.path .. "/" then found = zone break end
 	end
-	local vzone = volume_trash_zone(full)
-	if vzone then return vzone, full end
-	return nil
+	found = found or volume_trash_zone(full)
+	if not found then return nil end
+	if found.kind == "trash" and parent == found.path and TRASH_STRUCTURE[basename(full)] then return nil end
+	return found, full
 end
 
 -- Every zone kind delete_zone returns, in notice order, with the reason the notice gives, and the
@@ -1585,9 +1591,11 @@ local function trash_item(item)
 	if is_protected(abs_path) then
 		if not opts.force then
 			stderr_write("rm-safe: WARNING: '" .. item .. "' is protected\n")
+			-- A refusal is a failure, as when GNU rm refuses an operand: the caller must be able
+			-- to tell the path was not removed. (Declining an -i question below is not.)
 			if not prompt_yes_no("rm-safe: Move to trash anyway? (y/n): ") then
 				log_action("SKIP_PROTECTED", abs_path)
-				return true
+				return false
 			end
 			log_action("CONFIRM_PROTECTED", abs_path)
 		else

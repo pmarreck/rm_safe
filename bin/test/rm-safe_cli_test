@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+
+# rm-safe argument handling and exit status against RM_SAFE_BIN: refusals exit non-zero, GNU rm
+# long options are accepted without weakening them, and unknown options are named.
+
+RM_SAFE_TEST_NAME=rm-safe-cli-test
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rm_safe_test_lib.bash"
+
+# A refused protected path exits non-zero, as GNU rm does when it refuses an operand, so a caller
+# can tell it was not removed; the remaining operands are still processed. Without a terminal
+# the confirmation answers no, and the Bash implementation must answer no too, not abort on an
+# unset REPLY. (The Trash directory is protected and belongs to this suite's fixture.)
+reset_trash
+((tests++))
+printf 'next\n' > "$WORK_DIR/after-protected"
+run_cmd_no_ctty -r "$TRASH_BASE" "$WORK_DIR/after-protected"
+if [[ $RM_RC -ne 0 && -d $TRASH_FILES && $RM_ERR == *"'$TRASH_BASE' is protected"* &&
+	$RM_ERR != *unbound* && $RM_ERR != *tty* && ! -e $WORK_DIR/after-protected ]]; then
+	echo "OK a refused protected path exits non-zero and later operands still run"
+else
+	printf 'FAIL protected refusal (rc=%s): %s\n' "$RM_RC" "$RM_ERR" >&2
+	((fails++))
+fi
+
+# Declining at the terminal: the protected confirmation is a refusal (non-zero), while declining
+# an -i question keeps GNU rm's exit status 0. expect answers each prompt with Enter, a no.
+reset_trash
+if ! PATH="$PATH_BASE" command -v expect >/dev/null 2>&1; then
+	skip_test "terminal declines" "expect not installed"
+else
+	((tests++))
+	printf 'kept\n' > "$WORK_DIR/declined-i"
+	run_cmd_expect "$PATH_BASE" "-r $TRASH_BASE"; protected_rc=$RM_RC
+	run_cmd_expect "$PATH_BASE" "-i $WORK_DIR/declined-i"; declined_rc=$RM_RC
+	if [[ $protected_rc -ne 0 && $protected_rc -ne 124 && -d $TRASH_FILES && $declined_rc -eq 0 && -e $WORK_DIR/declined-i ]]; then
+		echo "OK declining a protected path fails; declining -i succeeds, as in GNU rm"
+	else
+		printf 'FAIL terminal declines (protected rc=%s, -i rc=%s)\n' "$protected_rc" "$declined_rc" >&2
+		((fails++))
+	fi
+fi
+
+rm_safe_test_summary

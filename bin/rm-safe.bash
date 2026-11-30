@@ -1132,11 +1132,27 @@ delete_zone() {
 		if [[ $DELETE_FULL == "${DELETE_ZONES[i]}"/* ]]; then
 			DELETE_ZONE_PATH=${DELETE_ZONES[i]}
 			DELETE_KIND=${DELETE_ZONE_KINDS[i]}
-			return 0
+			break
 		fi
 	done
-	volume_trash_zone "$DELETE_FULL" && return 0
-	return 1
+	[[ -n $DELETE_ZONE_PATH ]] || volume_trash_zone "$DELETE_FULL" || return 1
+	# A Trash's own directories are not Trash entries: deleting files/ or info/ outright would
+	# empty the whole Trash, and deleting rm-safe-log/ would erase the undo log. They stay protected.
+	if [[ $DELETE_KIND == trash && ${DELETE_FULL%/*} == "$DELETE_ZONE_PATH" ]]; then
+		case ${DELETE_FULL##*/} in files | info | rm-safe-log) return 1 ;; esac
+	fi
+	return 0
+}
+
+# Asks PROMPT on the terminal and succeeds only for y or Y. Without a terminal to ask (cron, CI,
+# setsid), the answer is no.
+prompt_yes_no() {
+	local answer=""
+	(: </dev/tty >/dev/tty) 2>/dev/null || return 1
+	printf '%s' "$1" >/dev/tty
+	IFS= read -r -n 1 answer </dev/tty || answer=""
+	printf '\n' >/dev/tty
+	[[ $answer == [Yy] ]]
 }
 
 # Items actually deleted outright, by zone kind, for the notice the rm shim asks for.
@@ -1161,9 +1177,7 @@ delete_outright() {
 		return 1
 	fi
 	if [[ "$(opt_get interactive)" == true && "$(opt_get force)" != true ]]; then
-		read -p "rm-safe: Delete '$item' permanently? (y/n): " -n 1 -r </dev/tty
-		echo
-		[[ $REPLY =~ ^[Yy]$ ]] || return 0
+		prompt_yes_no "rm-safe: Delete '$item' permanently? (y/n): " || return 0
 	fi
 	if [[ -z $REAL_RM_TOOL ]]; then
 		echo "rm-safe: Error: no system rm to delete '$item'; nothing was deleted" >&2
@@ -1246,11 +1260,11 @@ trash_item() {
 	if is_protected "$abs_path"; then
 		if [[ ${FORCE:-false} != true ]]; then
 			echo "rm-safe: WARNING: '$item' is protected" >&2
-			read -p "rm-safe: Move to trash anyway? (y/n): " -n 1 -r </dev/tty
-			echo
-			if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+			# A refusal is a failure, as when GNU rm refuses an operand: the caller must be able
+			# to tell the path was not removed. (Declining an -i question below is not.)
+			if ! prompt_yes_no "rm-safe: Move to trash anyway? (y/n): "; then
 				log_action "SKIP_PROTECTED" "$abs_path"
-				return 0
+				return 1
 			fi
 			log_action "CONFIRM_PROTECTED" "$abs_path"
 		else
@@ -1261,9 +1275,7 @@ trash_item() {
 
 	# Interactive mode (skip if force flag is set)
 	if [[ ${INTERACTIVE:-false} == true && ${FORCE:-false} != true ]]; then
-		read -p "rm-safe: Remove '$item'? (y/n): " -n 1 -r </dev/tty
-		echo
-		if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+		if ! prompt_yes_no "rm-safe: Remove '$item'? (y/n): "; then
 			log_action "SKIP_INTERACTIVE" "$abs_path"
 			return 0
 		fi

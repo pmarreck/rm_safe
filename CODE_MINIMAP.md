@@ -23,6 +23,7 @@
 - bin/dd: Shim that preflights existing `of=` targets, reports target type and requested transfer bounds, and requires `--confirm` before delegating an overwrite.
 - bin/test/rm-safe_test: Log, undo/restore and picker interaction tests (shared setup: rm_safe_test_lib.bash).
 - bin/test/rm-safe_zones_test: Outright deletion (temp-directory zone, DARWIN_USER_TEMP_DIR, home and volume Trash entries) and the RM_SAFE_NOTICE stderr report.
+- bin/test/rm-safe_cli_test: Argument handling and exit status (protected refusals exit non-zero, terminal declines, GNU long options).
 - bin/test/rm-safe_atomicity_test: Concurrent, occupied-name, cross-device and hostile-environment Trash placement/restore invariants.
 - bin/test/impl-suites: Runs every suite sourcing rm_safe_test_lib.bash against RM_SAFE_BIN.
 	- Includes symlink-only PATH overlay helper to force `gum`-missing/`fzf`-present behavior even when both tools share one directory (common on Nix).
