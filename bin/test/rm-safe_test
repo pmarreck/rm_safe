@@ -334,7 +334,7 @@ reset_trash
 echo "nopb-payload" >"$WORK_DIR/nopb.txt"
 NOPB_HOST_PATH=$(path_without_commands "$HOST_PATH" printable-binary)
 NOPB_PATH="$BIN_DIR:$BASH_DIR:$REPO_ROOT/bin:$NOPB_HOST_PATH"
-if env PATH="$NOPB_PATH" command -v printable-binary >/dev/null 2>&1; then
+if PATH="$NOPB_PATH" type -P printable-binary >/dev/null; then
 	skip_test "missing printable-binary" "could not construct a PATH without printable-binary"
 else
 	run_cmd_with_path "$NOPB_PATH" "$WORK_DIR/nopb.txt"
@@ -346,6 +346,30 @@ else
 		echo "OK undo works without printable-binary installed"
 	else
 		echo "FAIL undo broken without printable-binary (trash rc=$nopb_rc, log entry: ${nopb_line:-<none>})" >&2
+		((fails++))
+	fi
+fi
+
+# A path whose encoded fragment name would pass 200 bytes is named by a 32-hex SHA-256 prefix
+# instead. shasum is a Perl script that many hosts (and the Nix build sandbox) lack; coreutils'
+# sha256sum must do, rather than every such fragment falling back to the name "unhashed".
+reset_trash
+((tests++))
+long_dir="$WORK_DIR/$(printf 'a%.0s' $(seq 1 120))/$(printf 'b%.0s' $(seq 1 120))"
+mkdir -p "$long_dir"
+echo "long-payload" >"$long_dir/long.txt"
+NOSHA_PATH="$BIN_DIR:$BASH_DIR:$REPO_ROOT/bin:$(path_without_commands "$HOST_PATH" shasum)"
+if PATH="$NOSHA_PATH" type -P shasum >/dev/null || ! PATH="$NOSHA_PATH" type -P sha256sum >/dev/null; then
+	skip_test "hashed fragment names without shasum" "could not construct a PATH with sha256sum but no shasum"
+else
+	run_cmd_with_path "$NOSHA_PATH" "$long_dir/long.txt"
+	long_rc=$RM_RC
+	long_fragment=$(find "$LOG_DIR" -type f | head -n 1)
+	run_cmd_with_path "$NOSHA_PATH" --undo
+	if [[ $long_rc -eq 0 && ${long_fragment##*/} =~ -[0-9a-f]{32}$ && $(cat "$long_dir/long.txt" 2>/dev/null) == "long-payload" ]]; then
+		echo "OK long paths get a SHA-256 fragment name without shasum, and still undo"
+	else
+		echo "FAIL long-path fragment (trash rc=$long_rc, fragment: ${long_fragment##*/})" >&2
 		((fails++))
 	fi
 fi

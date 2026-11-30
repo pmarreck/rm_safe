@@ -11,7 +11,7 @@ Open work in priority order. Completed items retire to docs/PLAN_LOG.md; backgro
 - [x] Exit non-zero when a protected path is refused (the LuaJIT implementation exited 0) and stop rm-safe.bash aborting on `REPLY: unbound variable` when no tty can answer a prompt (inbox 2026-10-13; abort found 2026-11-29). (done 2026-11-29 21:31 EST; commit 95833ed)
 - [x] Accept the GNU rm long options callers pass (`--one-file-system`, `--preserve-root[=all]`) without weakening them, and name an unrecognized long option correctly instead of `--` (inbox 2026-10-13). Also: "/" is refused even with -f, and --no-preserve-root is refused. (done 2026-11-29 21:42 EST; commit d86f56d)
 
-- [ ] Make Mechatron Prime CI build rm_safe: every push failed at stage target-manifest because `.mechatron-prime/targets` was missing; add the manifest and the canonical badge, push, and confirm PASSING (inbox 2026-11-29).
+- [x] Make Mechatron Prime CI build rm_safe: every push failed at stage target-manifest because `.mechatron-prime/targets` was missing; add the manifest and the canonical badge, push, and confirm PASSING (inbox 2026-11-29). Run for 9c7476a: success on all three targets; badge PASSING. (done 2026-11-29 21:55 EST; commit 9c7476a)
 
 ## Decisions for Peter
 
@@ -22,11 +22,9 @@ Open work in priority order. Completed items retire to docs/PLAN_LOG.md; backgro
 
 - [x] The packaged Nix `rm` (flake.nix wrapProgram) was a makeWrapper script without the `# rm override shim:` header, so on a host that puts the package's rm on PATH the dotfiles agent hook blocked every plain rm. The wrapper now carries the header, the package's install check enforces it, and checks.package joins the push gate. (done 2026-11-29 21:47 EST; commit 8149560)
 
-- [ ] `sha256_hex_short` shells out to `shasum`, which is absent in the nix sandbox (coreutils provides `sha256sum`). Only reachable for paths whose encoded fragment name exceeds 200 chars, so it did not surface here, but it has the same silent-fallback shape as the old pb_encode bug.
+- [x] `sha256_hex_short` shelled out only to `shasum`, which is absent in the nix sandbox (coreutils provides `sha256sum`), so long-path fragments were all named "unhashed". Both implementations now try sha256sum first; the missing-tool test guards (env PATH=… command -v, which can never succeed) now use type -P. (done 2026-11-29 21:57 EST)
 - [ ] `bin/rm` dispatches to the luajit impl on `command -v luajit` alone. That is now correct (any luajit works), but it is worth an explicit test.
 
 ## Recently completed
 
-- [x] Make concurrent trashing collision-free (inbox 2026-11-08, dotconfig): a stress test reproduced silent clobbering (31/32 payloads) and cross-device failures; replaced probe-then-move with O_EXCL .trashinfo reservation + no-replace rename + private cross-device staging; PID added to log fragment names. Mutation-checked. (2026-11-08 EST)
 - [x] `--undo` restore uses the no-replace move with no pre-check (cross-device: copy-stage beside target); exclusive log fragments; private picker temp dir; tools invoked by path (immune to exported shell functions); bash posix mode (ln/ln -s) replaces BSD `mv -n`. Mutation-checked. (2026-11-08 EST)
-- [x] Commit the verified `find` recursion incident repair. (2026-08-12 11:27 EDT)

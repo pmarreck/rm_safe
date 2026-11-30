@@ -613,10 +613,12 @@ local function sha256_hex_short(s)
 	-- Fallback filename token for pathologically-long paths whose encoded
 	-- form overflows the 255-byte fs limit. First 32 hex chars = 128 bits
 	-- of collision resistance, more than adequate for filename uniqueness.
-	local cmd = "printf '%s' " .. shell_quote(s) .. " | shasum -a 256 | awk '{print $1}'"
+	-- coreutils' sha256sum first; shasum is a Perl script many hosts (and Nix sandboxes) lack.
+	local q = shell_quote(s)
+	local cmd = "{ printf '%s' " .. q .. " | sha256sum || printf '%s' " .. q .. " | shasum -a 256; } 2>/dev/null | awk '{print $1}'"
 	local out = capture_stdout(cmd)
 	out = (out or ""):gsub("%s+$", "")
-	if out == "" then return "unhashed" end
+	if not out:match("^%x+$") or #out < 32 then return "unhashed" end
 	return out:sub(1, 32)
 end
 

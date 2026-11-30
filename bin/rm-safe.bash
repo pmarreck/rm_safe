@@ -292,8 +292,9 @@ _pb_encode() {
 
 _sha256_hex_short() {
 	local s=$1 out
-	out=$(printf '%s' "$s" | shasum -a 256 2>/dev/null | awk '{print $1}')
-	[[ -z "$out" ]] && out="unhashed"
+	# coreutils' sha256sum first; shasum is a Perl script many hosts (and Nix sandboxes) lack.
+	out=$({ printf '%s' "$s" | sha256sum || printf '%s' "$s" | shasum -a 256; } 2>/dev/null | awk '{print $1}')
+	[[ $out =~ ^[0-9a-f]{32,}$ ]] || out="unhashed"
 	printf '%s' "${out:0:32}"
 }
 
