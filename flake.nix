@@ -50,8 +50,11 @@
           # The tarball's y.tab.c predates its patched parse.y, so regenerate the parser.
           nativeBuildInputs = [ pkgs.bison ];
           configureFlags = [ "--without-bash-malloc" "--disable-nls" ];
+          # -fcommon: on macOS configure finds no termcap library and builds the bundled
+          # one, whose globals readline also defines; pre-C99 code relies on those tentative
+          # definitions merging, which clang's default -fno-common turns into a link error.
           env.NIX_CFLAGS_COMPILE = lib.concatStringsSep " " [
-            "-std=gnu89" "-Wno-implicit-function-declaration" "-Wno-implicit-int"
+            "-std=gnu89" "-fcommon" "-Wno-implicit-function-declaration" "-Wno-implicit-int"
             "-Wno-int-conversion" "-Wno-incompatible-pointer-types" "-Wno-return-mismatch"
           ];
           # Upstream passes non-literal format strings; this is a test interpreter only.
