@@ -144,6 +144,41 @@ else
 	((fails++))
 fi
 
+# A caller's RM_SAFE_NOTICE=0 mutes the outcome notices (for scripts and tests that need rm silent
+# on success); unset, they stay on. End to end through the real shim and rm-safe: a Trash move and
+# a temp-directory deletion, silent when muted and both reported when not.
+((tests++))
+: >"$test_dir/notice-safe-calls"
+RM_SAFE_NOTICE=0 notice_shim -- one 2>/dev/null
+mute_handoff=$(cat "$test_dir/notice-safe-calls")
+mute_fails=""
+[[ $mute_handoff == '0|-- one' ]] || mute_fails+=" [handoff: $mute_handoff]"
+for mute in 0 unset; do
+	mkdir -p "$test_dir/mute-work"
+	printf 'x\n' >"$test_dir/mute-work/kept-$mute"
+	printf 'x\n' >"$RM_SAFE_TEMP_DIRS/temp-$mute"
+	if [[ $mute == 0 ]]; then
+		RM_SAFE_NOTICE=0 RM_SAFE_QUIET=1 RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" PATH="$PATH_SAFE" \
+			"$RM_SHIM" "$test_dir/mute-work/kept-$mute" "$RM_SAFE_TEMP_DIRS/temp-$mute" 2>"$test_dir/mute-err-$mute.txt"
+	else
+		env -u RM_SAFE_NOTICE RM_SAFE_QUIET=1 RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" PATH="$PATH_SAFE" \
+			"$RM_SHIM" "$test_dir/mute-work/kept-$mute" "$RM_SAFE_TEMP_DIRS/temp-$mute" 2>"$test_dir/mute-err-$mute.txt"
+	fi
+	mute_rc=$?
+	[[ $mute_rc -eq 0 && ! -e $test_dir/mute-work/kept-$mute && ! -e $RM_SAFE_TEMP_DIRS/temp-$mute ]] ||
+		mute_fails+=" [$mute: rc=$mute_rc, targets left]"
+done
+[[ ! -s $test_dir/mute-err-0.txt ]] || mute_fails+=" [muted stderr: $(cat "$test_dir/mute-err-0.txt")]"
+grep -q 'moved to the Trash instead of deleting' "$test_dir/mute-err-unset.txt" &&
+	grep -q 'deleted permanently (inside a temp directory)' "$test_dir/mute-err-unset.txt" ||
+	mute_fails+=" [unmuted stderr lacks a notice: $(cat "$test_dir/mute-err-unset.txt")]"
+if [[ -z $mute_fails ]]; then
+	echo "✓ RM_SAFE_NOTICE=0 mutes the rm shadow's outcome notices; unset, they stay on"
+else
+	echo "✗ RM_SAFE_NOTICE=0 mute:$mute_fails" >&2
+	((fails++))
+fi
+
 ((tests++))
 : >"$test_dir/notice-safe-calls"; : >"$test_dir/notice-real-calls"
 OBLITERATE=1 notice_shim -rf -- doomed 2>"$test_dir/obliterate-err.txt"; obliterate_rc=$?

@@ -30,8 +30,10 @@ fi
 # A script or agent that calls rm should learn what actually happened: what went
 # to the Trash instead of being deleted, and what was deleted outright (temp and
 # Trash paths). Only rm-safe knows that, so ask it to say so on stderr; direct
-# rm-safe calls stay quiet.
-export RM_SAFE_NOTICE=1
+# rm-safe calls stay quiet. A caller that needs rm silent on success (a script, a
+# test that pins empty stderr) sets RM_SAFE_NOTICE=0; errors, refusals and the
+# OBLITERATE warning still print.
+export RM_SAFE_NOTICE="${RM_SAFE_NOTICE:-1}"
 
 # Warn unless RM_SAFE_QUIET is truthy.
 quiet=false
