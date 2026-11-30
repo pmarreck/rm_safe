@@ -20,6 +20,7 @@ Features
 - Accepts GNU rm's `--one-file-system` and `--preserve-root[=all]`, which scripts written for coreutils pass. `/` is never removed, even with `-f`. `--preserve-root=all` refuses an operand that is a mount point, and `--one-file-system` refuses a directory that has another file system mounted inside it; where GNU rm would skip just that subtree, rm-safe leaves the whole operand alone and exits non-zero. Both read the mount table (`/proc/mounts`, or `mount` on macOS) and refuse when it cannot be read. `--no-preserve-root` and unknown options are refused by name.
 - Works with sudo via a wrapper, not shell aliases.
 - Restores manual trash entries with `--undo` or `--undo-picker` (gum or fzf).
+- Empties the Trash on macOS and Linux with `empty-trash`, so nobody has to `rm` it (see [Emptying the Trash](#emptying-the-trash)).
 - Prints the Trash action log, newest first, with `--log`, or only the newest N entries with `--log=N`. A plain `--log` refuses a log of more than 10,000 entries (`RM_SAFE_LOG_LIMIT` changes the limit).
 - Built-in test suite: `bin/rm-safe --test`.
 
@@ -36,6 +37,7 @@ ln -s "$PWD/rm-safe/bin/unlink"       ~/.local/bin/unlink
 ln -s "$PWD/rm-safe/bin/find"         ~/.local/bin/find
 ln -s "$PWD/rm-safe/bin/truncate"     ~/.local/bin/truncate
 ln -s "$PWD/rm-safe/bin/dd"           ~/.local/bin/dd
+ln -s "$PWD/rm-safe/bin/empty-trash"  ~/.local/bin/empty-trash
 ln -s "$PWD/rm-safe/bin/rm-safe.bash" ~/.local/bin/rm-safe.bash
 ```
 
@@ -80,6 +82,30 @@ sets `REAL_FIND` automatically. A nonstandard manual installation should set
 `RM_SAFE_SYSTEM_BIN_DIRS` (colon-separated) replaces that list for the `find`
 and `rmdir` shadows.
 
+### Emptying the Trash
+
+`empty-trash` permanently deletes what is in your Trash, on macOS and Linux
+alike, so that nobody has to point `rm` at it:
+
+```sh
+empty-trash --dry-run          # list what would go, with sizes
+empty-trash --older-than=30    # only entries trashed more than 30 days ago
+empty-trash                    # asks at a terminal; --yes skips the question
+```
+
+It covers the home Trash (the XDG Trash on Linux, `~/.Trash` on macOS) and your
+own Trash on each mounted volume (`.Trash-UID`, a sticky `.Trash/UID`, and
+macOS `.Trashes/UID`). `--older-than` uses each entry's `.trashinfo`
+DeletionDate, else the time the entry last changed (a move into the Trash sets
+it). Every target is written to rm-safe's Trash log, shown by `rm-safe --log`,
+before anything is deleted, and nothing is deleted if that log cannot be
+written. It never follows a symlinked Trash or Trash subdirectory, removes a
+symlink entry without its target, keeps rm-safe's own log directory, refuses
+an unknown platform, and without a terminal refuses unless given `--yes`.
+
+**Agents:** use `empty-trash` rather than `rm` to reclaim Trash space, but only
+when the owner asks. It deletes permanently, so ask first.
+
 ### Optional upgrades
 
 - **Speed:** install **luajit** and the shim automatically uses the faster
@@ -108,6 +134,7 @@ Files
 - `bin/test/rm-safe_cli_test` — argument handling and exit status: refusals exit non-zero, terminal declines, GNU long options.
 - `bin/test/rm-safe_atomicity_test` — concurrent, occupied-name and cross-device Trash placement/restore.
 - `bin/test/rm_override_test` — rm shim tests; `find_shim_test`, `resize_shim_test` and `unlink_shim_test` cover the rmdir/find, truncate/dd and unlink shadows.
+- `bin/empty-trash` — permanently empties the home and volume Trashes (see [Emptying the Trash](#emptying-the-trash)); `bin/test/empty-trash_test` checks it against disposable fixtures only, never the real Trash.
 - `bin/test/impl-suites` and `bin/test/shim-suites` run every suite that sources `rm_safe_test_lib.bash` or `shim_test_lib.bash`.
 - `bin/test/fs_shim_test` — proves `bin/rm-safe` needs no LuaFileSystem, and diffs its FFI filesystem shim against real lfs.
 - `bin/test/run-all` — runs the full test suite across luajit / bash-4+ / bash-3.2 lanes.

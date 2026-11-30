@@ -87,6 +87,9 @@
               $out/bin/unlink $TMPDIR/unlink-smoke
               test ! -e $TMPDIR/unlink-smoke
               test -e $XDG_DATA_HOME/Trash/files/unlink-smoke || test -e $HOME/.Trash/files/unlink-smoke
+              # empty-trash runs and lists that entry without deleting it.
+              $out/bin/empty-trash --dry-run | grep -q unlink-smoke
+              test -e $XDG_DATA_HOME/Trash/files/unlink-smoke || test -e $HOME/.Trash/files/unlink-smoke
             '';
             installPhase = ''
               mkdir -p $out/bin
@@ -98,6 +101,7 @@
               cp bin/truncate $out/bin/truncate
               cp bin/dd $out/bin/dd
               cp bin/unlink $out/bin/unlink
+              cp bin/empty-trash $out/bin/empty-trash
               makeWrapper ${pkgs.luajit}/bin/luajit $out/bin/rm-safe \
                 --add-flags $out/bin/rm-safe-luajit \
                 --prefix PATH : ${lib.makeBinPath runtimeDeps}
@@ -125,6 +129,10 @@
               # unlink runs the rm shim beside it ($out/bin/rm, the wrapper above).
               wrapProgram $out/bin/unlink \
                 --prefix PATH : ${lib.makeBinPath (runtimeDeps ++ [ pkgs.bashInteractive ])}
+              # empty-trash uses date, stat, du and awk; GNU's, so its behavior is the same on
+              # every host the package runs on.
+              wrapProgram $out/bin/empty-trash \
+                --prefix PATH : ${lib.makeBinPath [ pkgs.coreutils pkgs.gawk pkgs.bashInteractive ]}
             '';
           };
           rm-safe-bash = pkgs.stdenv.mkDerivation {

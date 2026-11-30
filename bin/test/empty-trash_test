@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+
+# Test empty-trash against disposable fixtures only (a fake HOME, XDG data dir, mount table and
+# volumes; never the real Trash): what it lists, what it deletes permanently, what it keeps, its
+# log, confirmation, --older-than, symlink refusals and the macOS layout (via a stub uname).
+
+SHIM_TEST_NAME=empty-trash-test
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shim_test_lib.bash"
+
+EMPTY_TRASH="$REPO_ROOT/bin/empty-trash"
+uid=$(id -u)
+stub_dir="$test_dir/stub-bin"
+mkdir -p "$stub_dir"
+stub_uname() { printf '#!/bin/sh\necho %s\n' "$1" >"$stub_dir/uname"; chmod +x "$stub_dir/uname"; }
+old_date=2020-01-02T03:04:05
+new_date=$(date +%Y-%m-%dT%H:%M:%S)
+trashinfo() { printf '[Trash Info]\nPath=%s\nDeletionDate=%s\n' "$2" "$3" >"$1"; }
+
+# A Linux fixture: home Trash with every kind of entry, a volume Trash, another user's volume
+# Trash, and a precious file outside the Trash that a symlink entry points at.
+make_linux_fixture() {
+	fx="$test_dir/linux-$1"
+	home="$fx/home" xdg="$fx/xdg" trash="$fx/xdg/Trash" vol="$fx/vol"
+	mkdir -p "$home" "$trash/files/new-dir/sub" "$trash/info" "$trash/expunged/stale" "$trash/rm-safe-log/days/2020-01-02" "$fx/outside" \
+		"$vol/.Trash-$uid/files" "$vol/.Trash-$uid/info" "$vol/.Trash-99999/files"
+	printf 'precious\n' >"$fx/outside/precious"
+	printf 'old\n' >"$trash/files/old.txt"; trashinfo "$trash/info/old.txt.trashinfo" /home/u/old.txt "$old_date"
+	printf 'new\n' >"$trash/files/new-dir/sub/f"; trashinfo "$trash/info/new-dir.trashinfo" /home/u/new-dir "$new_date"
+	ln -s "$fx/outside/precious" "$trash/files/link"; trashinfo "$trash/info/link.trashinfo" /home/u/link "$old_date"
+	printf 'noinfo\n' >"$trash/files/noinfo.bin"
+	trashinfo "$trash/info/orphan.trashinfo" /home/u/orphan "$old_date"
+	printf 'record\n' >"$trash/rm-safe-log/days/2020-01-02/0001-old-fragment"
+	printf 'cache\n' >"$trash/directorysizes"
+	printf 'vol\n' >"$vol/.Trash-$uid/files/v.txt"; trashinfo "$vol/.Trash-$uid/info/v.txt.trashinfo" /mnt/v.txt "$old_date"
+	printf 'theirs\n' >"$vol/.Trash-99999/files/theirs.txt"
+	printf 'tmpfs %s tmpfs rw 0 0\n' "$(cd -P "$vol" && pwd -P)" >"$fx/mounts"
+}
+run_et() { # [--fx-env] args...: sets e_rc, e_out, e_err (no terminal, so prompts answer no)
+	HOME="$home" XDG_DATA_HOME="$xdg" RM_SAFE_MOUNTS_FILE="$fx/mounts" RM_SAFE_VOLUMES_DIR="$fx/Volumes" REAL_RM="$REAL_RM" \
+		PATH="$stub_dir:$PATH_SAFE" no_ctty "$EMPTY_TRASH" "$@" >"$test_dir/et-out" 2>"$test_dir/et-err"
+	e_rc=$?
+	e_out=$(cat "$test_dir/et-out")
+	e_err=$(cat "$test_dir/et-err")
+}
+no_ctty() {
+	if command -v setsid >/dev/null 2>&1; then setsid -w "$@" </dev/null
+	elif command -v perl >/dev/null 2>&1; then perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' -- "$@" </dev/null
+	else "$@" </dev/null; fi
+}
+newest_log() { find "$trash/rm-safe-log" -type f -name '*empty-trash*' -exec cat {} + 2>/dev/null; }
+
+stub_uname Linux
+
+# --dry-run lists every target and deletes nothing.
+((tests++))
+make_linux_fixture dry
+run_et --dry-run
+dry_fails=""
+for want in "$trash/files/old.txt" "$trash/files/new-dir" "$trash/files/link" "$trash/files/noinfo.bin" \
+	"$trash/info/orphan.trashinfo" "$trash/expunged/stale" "$vol/.Trash-$uid/files/v.txt"; do
+	[[ $e_out == *"$want"* ]] || dry_fails+=" [not listed: $want]"
+done
+[[ $e_out != *theirs* && $e_out != *rm-safe-log* && $e_out != *directorysizes* ]] || dry_fails+=" [listed something it must keep]"
+if [[ $e_rc -eq 0 && -z $dry_fails && -f $trash/files/old.txt && -d $trash/expunged/stale && -f $vol/.Trash-$uid/files/v.txt && -z $(newest_log) ]]; then
+	echo "✓ empty-trash --dry-run lists every target and deletes nothing"
+else
+	echo "✗ empty-trash --dry-run (rc=$e_rc):$dry_fails | $e_err" >&2
+	((fails++))
+fi
+
+# Without a terminal to confirm and without --yes, it refuses and deletes nothing.
+((tests++))
+run_et
+if [[ $e_rc -ne 0 && $e_err == *--yes* && -f $trash/files/old.txt && -f $vol/.Trash-$uid/files/v.txt ]]; then
+	echo "✓ empty-trash without a terminal or --yes refuses"
+else
+	echo "✗ empty-trash unconfirmed (rc=$e_rc): $e_err" >&2
+	((fails++))
+fi
+
+# --older-than=DAYS deletes only entries trashed longer ago (DeletionDate, else ctime), with
+# their records, and logs each target before deleting.
+((tests++))
+run_et --yes --older-than=30
+older_log=$(newest_log)
+if [[ $e_rc -eq 0 && ! -e $trash/files/old.txt && ! -e $trash/info/old.txt.trashinfo && ! -L $trash/files/link && ! -e $trash/info/orphan.trashinfo &&
+	! -e $vol/.Trash-$uid/files/v.txt && -f $trash/files/new-dir/sub/f && -f $trash/info/new-dir.trashinfo && -f $trash/files/noinfo.bin &&
+	-f $fx/outside/precious && $older_log == *EMPTY_TRASH*/home/u/old.txt*"$trash/files/old.txt"* && $older_log != *new-dir* ]]; then
+	echo "✓ empty-trash --older-than deletes only old entries and logs them"
+else
+	echo "✗ empty-trash --older-than (rc=$e_rc): $e_err | log: $older_log" >&2
+	((fails++))
+fi
+
+# --yes empties the home and volume Trashes: a symlink entry goes without its target, and the
+# log, the directory-size cache, the Trash directories and another user's Trash all stay.
+((tests++))
+make_linux_fixture all
+run_et --yes
+all_log=$(newest_log)
+if [[ $e_rc -eq 0 && -z $(ls -A "$trash/files") && -z $(ls -A "$trash/info") && -z $(ls -A "$trash/expunged") &&
+	-z $(ls -A "$vol/.Trash-$uid/files") && -f $vol/.Trash-99999/files/theirs.txt && -f $fx/outside/precious &&
+	-f $trash/rm-safe-log/days/2020-01-02/0001-old-fragment && -f $trash/directorysizes &&
+	$all_log == *"$trash/files/new-dir"* && $all_log == *"$vol/.Trash-$uid/files/v.txt"* && $e_err == *"deleted 7"* ]]; then
+	echo "✓ empty-trash --yes empties home and volume Trashes and keeps what it must"
+else
+	echo "✗ empty-trash --yes (rc=$e_rc): $e_err | left: $(ls -A "$trash/files" "$trash/info" 2>&1 | tr '\n' ' ')" >&2
+	((fails++))
+fi
+
+# A symlinked Trash is never followed: the run refuses and the link's target is untouched.
+((tests++))
+make_linux_fixture link
+mkdir -p "$fx/elsewhere/files"
+printf 'elsewhere\n' >"$fx/elsewhere/files/keep"
+mv "$trash" "$fx/real-trash"
+ln -s "$fx/elsewhere" "$trash"
+run_et --yes
+if [[ $e_rc -ne 0 && -f $fx/elsewhere/files/keep && $e_err == *symlink* ]]; then
+	echo "✓ empty-trash refuses a symlinked Trash"
+else
+	echo "✗ empty-trash symlinked Trash (rc=$e_rc): $e_err" >&2
+	((fails++))
+fi
+
+# The log is written before anything is deleted; if it cannot be written, nothing is deleted.
+if [[ $(id -u) -ne 0 ]]; then
+	((tests++))
+	make_linux_fixture nolog
+	chmod 555 "$trash/rm-safe-log/days" "$trash/rm-safe-log"
+	run_et --yes
+	chmod 755 "$trash/rm-safe-log/days" "$trash/rm-safe-log"
+	if [[ $e_rc -ne 0 && -f $trash/files/old.txt && $e_err == *log* ]]; then
+		echo "✓ empty-trash deletes nothing when it cannot write its log"
+	else
+		echo "✗ empty-trash without a log (rc=$e_rc): $e_err" >&2
+		((fails++))
+	fi
+fi
+
+# The macOS layout: Finder entries at the top of ~/.Trash and rm-safe's files/ and info/ go, the
+# rm-safe log and .DS_Store stay, and /Volumes/V/.Trashes/UID is emptied too.
+((tests++))
+stub_uname Darwin
+fx="$test_dir/darwin" home="$fx/home" xdg="$fx/unused" trash="$fx/home/.Trash" vol=""
+mkdir -p "$trash/files" "$trash/info" "$trash/rm-safe-log" "$trash/finder-dir" "$fx/Volumes/V/.Trashes/$uid" "$fx/outside"
+: >"$fx/mounts"
+printf 'f\n' >"$trash/finder-file"; printf 'd\n' >"$trash/finder-dir/x"; printf 'ds\n' >"$trash/.DS_Store"
+printf 'r\n' >"$trash/files/rs.txt"; trashinfo "$trash/info/rs.txt.trashinfo" /Users/u/rs.txt "$old_date"
+printf 'v\n' >"$fx/Volumes/V/.Trashes/$uid/vol-item"
+printf 'precious\n' >"$fx/outside/precious"; ln -s "$fx/outside/precious" "$trash/finder-link"
+run_et --yes
+if [[ $e_rc -eq 0 && ! -e $trash/finder-file && ! -e $trash/finder-dir && ! -L $trash/finder-link && -f $fx/outside/precious &&
+	-z $(ls -A "$trash/files") && -z $(ls -A "$trash/info") && -d $trash/rm-safe-log && -f $trash/.DS_Store &&
+	-z $(ls -A "$fx/Volumes/V/.Trashes/$uid") ]]; then
+	echo "✓ empty-trash empties the macOS Trash layout and volume .Trashes"
+else
+	echo "✗ empty-trash macOS layout (rc=$e_rc): $e_err | left: $(ls -A "$trash" | tr '\n' ' ')" >&2
+	((fails++))
+fi
+
+# Unknown platforms and bad usage are refused before anything is touched.
+((tests++))
+make_linux_fixture usage
+stub_uname Plan9
+run_et --yes; plan9_rc=$e_rc plan9_err=$e_err
+stub_uname Linux
+run_et --bogus; bogus_rc=$e_rc
+run_et --older-than=soon; soon_rc=$e_rc
+if [[ $plan9_rc -ne 0 && $plan9_err == *Plan9* && $bogus_rc -eq 2 && $soon_rc -eq 2 && -f $trash/files/old.txt ]]; then
+	echo "✓ empty-trash refuses unknown platforms and bad options"
+else
+	echo "✗ empty-trash refusals (Plan9 rc=$plan9_rc, --bogus rc=$bogus_rc, --older-than=soon rc=$soon_rc): $plan9_err" >&2
+	((fails++))
+fi
+
+shim_test_summary
