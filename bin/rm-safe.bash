@@ -1139,8 +1139,27 @@ delete_zone() {
 	return 1
 }
 
+# Items actually deleted outright, by zone kind, for the notice the rm shim asks for.
+DELETED_TEMP_ITEMS=()
+DELETED_TRASH_ITEMS=()
+
+# Sets DELETE_REASON for a zone kind; every kind delete_zone sets needs one, and any other
+# kind fails.
+delete_reason() {
+	case $1 in
+		temp) DELETE_REASON="inside a temp directory" ;;
+		trash) DELETE_REASON="already in the Trash" ;;
+		*) return 1 ;;
+	esac
+}
+
 delete_outright() {
 	local item=$1 flags=-f info trash_files
+	# A zone kind without a reason would delete without saying why; refuse before deleting.
+	if ! delete_reason "$DELETE_KIND"; then
+		echo "rm-safe: internal error: no notice for zone kind '$DELETE_KIND'; nothing was deleted" >&2
+		return 1
+	fi
 	if [[ "$(opt_get interactive)" == true && "$(opt_get force)" != true ]]; then
 		read -p "rm-safe: Delete '$item' permanently? (y/n): " -n 1 -r </dev/tty
 		echo
@@ -1163,8 +1182,21 @@ delete_outright() {
 			if [[ -e $info || -L $info ]]; then "$REAL_RM_TOOL" -f -- "$info"; fi
 		fi
 	fi
-	verbose "Deleted permanently ($DELETE_KIND): $DELETE_FULL"
+	if [[ $DELETE_KIND == temp ]]; then DELETED_TEMP_ITEMS+=("$item"); else DELETED_TRASH_ITEMS+=("$item"); fi
+	verbose "Deleted permanently ($DELETE_REASON): $DELETE_FULL"
 	return 0
+}
+
+# Sets NOTICE_LIST to the arguments joined with ", ": at most three, then "and N more".
+notice_list() {
+	local count=$#
+	NOTICE_LIST=$1
+	shift
+	while (($# > 0 && count - $# < 3)); do
+		NOTICE_LIST+=", $1"
+		shift
+	done
+	(($# == 0)) || NOTICE_LIST+=" and $# more"
 }
 
 # Items actually moved to the Trash, for the notice the rm shim asks for.
@@ -1753,13 +1785,24 @@ main() {
 		fi
 	done
 
-	# The rm shim sets RM_SAFE_NOTICE=1 so a script that ran rm expecting deletion learns
-	# what went to the Trash instead. Items deleted outright are not listed.
-	if [[ ${RM_SAFE_NOTICE:-} == 1 ]] && ((${#TRASHED_ITEMS[@]} > 0)); then
-		local shown=${TRASHED_ITEMS[0]} i
-		for ((i = 1; i < ${#TRASHED_ITEMS[@]} && i < 3; i++)); do shown+=", ${TRASHED_ITEMS[i]}"; done
-		((${#TRASHED_ITEMS[@]} <= 3)) || shown+=" and $((${#TRASHED_ITEMS[@]} - 3)) more"
-		echo "rm override: moved to the Trash instead of deleting: $shown. Restore with rm-safe --undo; delete permanently with OBLITERATE=1 rm." >&2
+	# The rm shim sets RM_SAFE_NOTICE=1 so a script or agent that ran rm learns what actually
+	# happened: what went to the Trash instead of being deleted, and what was deleted outright
+	# (temp directories, entries already in the Trash), one line each. Direct calls stay quiet.
+	if [[ ${RM_SAFE_NOTICE:-} == 1 ]]; then
+		if ((${#TRASHED_ITEMS[@]} > 0)); then
+			notice_list "${TRASHED_ITEMS[@]}"
+			echo "rm override: moved to the Trash instead of deleting: $NOTICE_LIST. Restore with rm-safe --undo; delete permanently with OBLITERATE=1 rm." >&2
+		fi
+		if ((${#DELETED_TEMP_ITEMS[@]} > 0)); then
+			delete_reason temp
+			notice_list "${DELETED_TEMP_ITEMS[@]}"
+			echo "rm override: deleted permanently ($DELETE_REASON): $NOTICE_LIST." >&2
+		fi
+		if ((${#DELETED_TRASH_ITEMS[@]} > 0)); then
+			delete_reason trash
+			notice_list "${DELETED_TRASH_ITEMS[@]}"
+			echo "rm override: deleted permanently ($DELETE_REASON): $NOTICE_LIST." >&2
+		fi
 	fi
 	exit $exit_code
 }

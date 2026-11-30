@@ -241,4 +241,15 @@ else
 	((fails++))
 fi
 
+# Agent hooks (dotfiles block-rm-hook) let plain rm through only when it resolves to this shim,
+# which they recognize as a #! script whose first KiB holds a "# rm override shim:" line.
+# Moving or rewording that header makes them block every rm.
+((tests++))
+if [[ $(head -c 2 "$RM_SHIM") == '#!' ]] && head -c 1024 "$RM_SHIM" | grep -q '^# rm override shim:'; then
+	echo "✓ the rm shim keeps the '# rm override shim:' header agent hooks identify it by"
+else
+	echo "✗ the rm shim lost its '# rm override shim:' header in the first KiB" >&2
+	((fails++))
+fi
+
 shim_test_summary

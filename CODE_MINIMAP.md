@@ -16,7 +16,7 @@
 	- resolve_path/is_protected/is_immutable/url_encode_path: path safety, immutability checks, and XDG trash metadata generation.
 	- run_tests: integrated runner that executes external test suites.
 - bin/rm-safe.bash: Preserved Bash baseline implementation for comparison benchmarks and rollback safety.
-- bin/rm: Shim that routes rm -> rm-safe and refuses to call system rm when no safe implementation is available.
+- bin/rm: Shim that routes rm -> rm-safe and refuses to call system rm when no safe implementation is available. Sets RM_SAFE_NOTICE=1 so rm-safe reports Trash moves and outright deletions on stderr. Its `# rm override shim:` header (first KiB) is how agent hooks recognize it; rm_override_test guards it.
 - bin/rmdir: Shim that resolves an explicit, g-prefixed, or standard system find binary, verifies every operand is an empty real directory, then routes it to rm-safe with -r; refuses unsupported rmdir-only options and any system-rmdir fallback.
 - bin/find: Shim that resolves an explicit, g-prefixed, or standard system find binary, refuses re-entry through another shadow, and transforms one terminal implicit-AND -delete expression into depth-first NUL-delimited paths consumed by the rm/rmdir shadows; reports any failed safe deletion.
 - bin/truncate: Shim that preflights existing regular-file sizes, forecasts byte loss from supported size forms, and requires `--confirm` for shrinking or unprovable resize requests.

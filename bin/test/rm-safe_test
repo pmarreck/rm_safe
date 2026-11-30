@@ -316,24 +316,59 @@ STUB
 	"$REAL_RM" -rf "$var_dtemp" "$var_sib"
 fi
 
-# With RM_SAFE_NOTICE=1, which the rm shim sets, stderr names what went to the Trash and only
-# that: temp-directory deletions are not listed, and without the variable nothing is printed.
+# With RM_SAFE_NOTICE=1, which the rm shim sets, stderr says what actually happened: one line
+# for Trash moves, one for deletions inside a temp directory and one for entries already in
+# the Trash, in that order, each naming the operands as given (at most three, then "and N
+# more"). Without the variable nothing is printed. RM_SAFE_QUIET=1 silences only the bash 3.2
+# advisory, which would break the exact match; it must never silence the report.
 reset_trash
 ((tests++))
+printf 'old\n' > "$WORK_DIR/notice-old"
+run_cmd "$WORK_DIR/notice-old"
+notice_trashed=$(find "$TRASH_FILES" -mindepth 1 -maxdepth 1 | head -n 1)
 for name in one two three four; do printf '%s\n' "$name" > "$WORK_DIR/notice-$name"; done
-printf 'temp\n' > "$TEMP_ZONE/notice-temp"
-RM_SAFE_NOTICE=1 run_cmd "$WORK_DIR/notice-one" "$TEMP_ZONE/notice-temp" "$WORK_DIR/notice-two" "$WORK_DIR/notice-three" "$WORK_DIR/notice-four"
+for name in a b c d; do printf '%s\n' "$name" > "$TEMP_ZONE/notice-temp-$name"; done
+RM_SAFE_QUIET=1 RM_SAFE_NOTICE=1 run_cmd "$WORK_DIR/notice-one" "$TEMP_ZONE/notice-temp-a" "$WORK_DIR/notice-two" "$notice_trashed" \
+	"$TEMP_ZONE/notice-temp-b" "$WORK_DIR/notice-three" "$TEMP_ZONE/notice-temp-c" "$WORK_DIR/notice-four" "$TEMP_ZONE/notice-temp-d"
 notice_rc=$RM_RC notice_err=$RM_ERR
+notice_want="rm override: moved to the Trash instead of deleting: $WORK_DIR/notice-one, $WORK_DIR/notice-two, $WORK_DIR/notice-three and 1 more. Restore with rm-safe --undo; delete permanently with OBLITERATE=1 rm.
+rm override: deleted permanently (inside a temp directory): $TEMP_ZONE/notice-temp-a, $TEMP_ZONE/notice-temp-b, $TEMP_ZONE/notice-temp-c and 1 more.
+rm override: deleted permanently (already in the Trash): $notice_trashed."
 printf 'quiet\n' > "$WORK_DIR/notice-quiet"
-run_cmd "$WORK_DIR/notice-quiet"; quiet_err=$RM_ERR
+printf 'quiet\n' > "$TEMP_ZONE/notice-quiet"
+RM_SAFE_QUIET=1 run_cmd "$WORK_DIR/notice-quiet" "$TEMP_ZONE/notice-quiet"; quiet_rc=$RM_RC quiet_err=$RM_ERR
 printf 'temp\n' > "$TEMP_ZONE/notice-temp-only"
-RM_SAFE_NOTICE=1 run_cmd "$TEMP_ZONE/notice-temp-only"; temp_only_err=$RM_ERR
-if [[ $notice_rc -eq 0 && $notice_err == *"moved to the Trash instead of deleting: $WORK_DIR/notice-one, $WORK_DIR/notice-two, $WORK_DIR/notice-three and 1 more."* &&
-	$notice_err != *notice-temp* && $notice_err == *'OBLITERATE=1 rm'* && $quiet_err != *'moved to the Trash'* && $temp_only_err != *'moved to the Trash'* ]]; then
-	echo "OK the Trash notice names only what was trashed, and only when asked"
+RM_SAFE_QUIET=1 RM_SAFE_NOTICE=1 run_cmd "$TEMP_ZONE/notice-temp-only"; temp_only_rc=$RM_RC temp_only_err=$RM_ERR
+RM_SAFE_QUIET=1 RM_SAFE_NOTICE=1 run_cmd -f "$WORK_DIR/notice-missing" "$TEMP_ZONE/notice-missing"; missing_rc=$RM_RC missing_err=$RM_ERR
+if [[ -n $notice_trashed && $notice_rc -eq 0 && $notice_err == "$notice_want" &&
+	! -e $WORK_DIR/notice-four && ! -e $TEMP_ZONE/notice-temp-d && ! -e $notice_trashed &&
+	$quiet_rc -eq 0 && -z $quiet_err && ! -e $TEMP_ZONE/notice-quiet &&
+	$temp_only_rc -eq 0 && $temp_only_err == "rm override: deleted permanently (inside a temp directory): $TEMP_ZONE/notice-temp-only." &&
+	$missing_rc -eq 0 && -z $missing_err ]]; then
+	echo "OK the notice reports Trash moves and outright deletions, only when asked"
 else
-	printf 'FAIL Trash notice (rc=%s): %s | quiet: %s | temp only: %s\n' "$notice_rc" "$notice_err" "$quiet_err" "$temp_only_err" >&2
+	printf 'FAIL notice (rc=%s): [%s] want [%s] | quiet (rc=%s): [%s] | temp only (rc=%s): [%s] | -f missing (rc=%s): [%s]\n' \
+		"$notice_rc" "$notice_err" "$notice_want" "$quiet_rc" "$quiet_err" "$temp_only_rc" "$temp_only_err" "$missing_rc" "$missing_err" >&2
 	((fails++))
+fi
+
+# A failed outright deletion keeps its error and is not reported as deleted.
+if [[ $(id -u) -ne 0 ]]; then
+	((tests++))
+	mkdir -p "$TEMP_ZONE/notice-locked"
+	printf 'kept\n' > "$TEMP_ZONE/notice-locked/kept"
+	chmod 555 "$TEMP_ZONE/notice-locked"
+	RM_SAFE_NOTICE=1 run_cmd "$TEMP_ZONE/notice-locked/kept"; locked_rc=$RM_RC locked_err=$RM_ERR
+	chmod 755 "$TEMP_ZONE/notice-locked"
+	if [[ $locked_rc -ne 0 && -e $TEMP_ZONE/notice-locked/kept && $locked_err == *"rm-safe: Error: could not delete '$TEMP_ZONE/notice-locked/kept'"* &&
+		$locked_err != *'deleted permanently'* ]]; then
+		echo "OK a failed outright deletion is reported as an error, not as deleted"
+	else
+		printf 'FAIL failed outright deletion (rc=%s): %s\n' "$locked_rc" "$locked_err" >&2
+		((fails++))
+	fi
+else
+	skip_test "failed outright deletion notice" "root ignores directory permissions"
 fi
 
 # Removing something already in the Trash deletes it for good, with its .trashinfo record.

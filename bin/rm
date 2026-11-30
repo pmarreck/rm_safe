@@ -27,9 +27,10 @@ if [[ ${OBLITERATE:-} == 1 ]]; then
 	exec "$REAL_RM" "$@"
 fi
 
-# A script that calls rm expecting deletion should learn what went to the Trash
-# instead. Only rm-safe knows that (temp and Trash paths are deleted outright),
-# so ask it to say so; direct rm-safe calls stay quiet.
+# A script or agent that calls rm should learn what actually happened: what went
+# to the Trash instead of being deleted, and what was deleted outright (temp and
+# Trash paths). Only rm-safe knows that, so ask it to say so on stderr; direct
+# rm-safe calls stay quiet.
 export RM_SAFE_NOTICE=1
 
 # Warn unless RM_SAFE_QUIET is truthy.

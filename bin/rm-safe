@@ -1523,7 +1523,25 @@ local function delete_zone(item)
 	return nil
 end
 
+-- Every zone kind delete_zone returns, in notice order, with the reason the notice gives, and the
+-- items actually deleted outright in each, for the notice the rm shim asks for.
+local DELETE_KINDS = {
+	{ name = "temp", reason = "inside a temp directory" },
+	{ name = "trash", reason = "already in the Trash" },
+}
+local DELETE_REASONS, DELETED_ITEMS = {}, {}
+for _, kind in ipairs(DELETE_KINDS) do
+	DELETE_REASONS[kind.name] = kind.reason
+	DELETED_ITEMS[kind.name] = {}
+end
+
 local function delete_outright(item, zone, full)
+	-- A zone kind without a reason would delete without saying why; refuse before deleting.
+	local reason = DELETE_REASONS[zone.kind]
+	if not reason then
+		stderr_write("rm-safe: internal error: no notice for zone kind '" .. tostring(zone.kind) .. "'; nothing was deleted\n")
+		return false
+	end
 	if opts.interactive and not opts.force then
 		if not prompt_yes_no("rm-safe: Delete '" .. item .. "' permanently? (y/n): ") then return true end
 	end
@@ -1545,7 +1563,9 @@ local function delete_outright(item, zone, full)
 			if path_exists(info) then shell_status(shell_quote(real_rm) .. " -f -- " .. shell_quote(info)) end
 		end
 	end
-	verbose("Deleted permanently (" .. (zone.kind == "trash" and "already in the Trash" or "temporary") .. "): " .. full)
+	local deleted = DELETED_ITEMS[zone.kind]
+	deleted[#deleted + 1] = item
+	verbose("Deleted permanently (" .. reason .. "): " .. full)
 	return true
 end
 
@@ -1869,13 +1889,27 @@ for _, item in ipairs(operands) do
 	end
 end
 
--- The rm shim sets RM_SAFE_NOTICE=1 so a script that ran rm expecting deletion learns
--- what went to the Trash instead. Items deleted outright are not listed.
-if os.getenv("RM_SAFE_NOTICE") == "1" and #TRASHED_ITEMS > 0 then
+-- ITEMS joined with ", ": at most three, then "and N more".
+local function notice_list(items)
 	local shown = {}
-	for k = 1, math.min(3, #TRASHED_ITEMS) do shown[k] = TRASHED_ITEMS[k] end
-	local more = #TRASHED_ITEMS > 3 and (" and " .. (#TRASHED_ITEMS - 3) .. " more") or ""
-	stderr_write("rm override: moved to the Trash instead of deleting: " .. table.concat(shown, ", ") .. more .. ". Restore with rm-safe --undo; delete permanently with OBLITERATE=1 rm.\n")
+	for k = 1, math.min(3, #items) do shown[k] = items[k] end
+	local more = #items > 3 and (" and " .. (#items - 3) .. " more") or ""
+	return table.concat(shown, ", ") .. more
+end
+
+-- The rm shim sets RM_SAFE_NOTICE=1 so a script or agent that ran rm learns what actually
+-- happened: what went to the Trash instead of being deleted, and what was deleted outright
+-- (temp directories, entries already in the Trash), one line each. Direct calls stay quiet.
+if os.getenv("RM_SAFE_NOTICE") == "1" then
+	if #TRASHED_ITEMS > 0 then
+		stderr_write("rm override: moved to the Trash instead of deleting: " .. notice_list(TRASHED_ITEMS) .. ". Restore with rm-safe --undo; delete permanently with OBLITERATE=1 rm.\n")
+	end
+	for _, kind in ipairs(DELETE_KINDS) do
+		local deleted = DELETED_ITEMS[kind.name]
+		if #deleted > 0 then
+			stderr_write("rm override: deleted permanently (" .. kind.reason .. "): " .. notice_list(deleted) .. ".\n")
+		end
+	end
 end
 
 exit_with(exit_code)
