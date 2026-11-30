@@ -7,6 +7,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shim_test_lib.bash"
 source "$REPO_ROOT/bin/test/capture.bash"
 out="" err="" rc=""
 EMPTY_TRASH="$REPO_ROOT/bin/empty-trash"
+LUAJIT_BIN=$(command -v luajit) || exit 1
 stub_dir="$test_dir/stubs"
 mkdir -p "$stub_dir" || exit 1
 printf '#!/bin/sh\necho Linux\n' > "$stub_dir/uname"
@@ -58,7 +59,7 @@ if [[ $rc -eq 0 && ! -e $trash/files/old && ! -e $trash/info/old.trashinfo && ! 
 else
   printf 'FAIL selective tracking cleanup (rc=%s): %s\n' "$rc" "$err" >&2; ((fails++))
 fi
-capture env HOME="$home" XDG_DATA_HOME="$xdg" PATH="$stub_dir:$PATH_SAFE" "$REPO_ROOT/bin/rm-safe" --undo
+capture env HOME="$home" XDG_DATA_HOME="$xdg" PATH="$stub_dir:$PATH_SAFE" "$LUAJIT_BIN" "$REPO_ROOT/bin/rm-safe" --undo
 ((tests++))
 if [[ $rc -eq 0 && -f $fx/original/young && ! -e $trash/files/young ]]; then
   echo 'OK preserved history still restores the remaining entry through rm-safe --undo'

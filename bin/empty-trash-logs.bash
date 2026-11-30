@@ -119,7 +119,7 @@ function removable(line, fields, action, source, target) {
 {
   path = $0
   if (path ~ /[\t\r\n]/) next
-  parent = path; sub(/[^/]*$/, "", parent)
+  parent = path; sub(/[^\/]*$/, "", parent)
   if (!allowed[parent] || seen[path]++) next
   rows = 0; eligible = 1
   while ((status = (getline line < path)) > 0) {
