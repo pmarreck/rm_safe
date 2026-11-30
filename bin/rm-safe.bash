@@ -22,11 +22,13 @@ fi
 
 # Option storage, accessed via opt_get/opt_set so the body is version-blind.
 if [[ $BASH4 -eq 1 ]]; then
-	declare -A __opts=( [force]=false [interactive]=false [recursive]=false [verbose]=false )
+	declare -A __opts=( [force]=false [interactive]=false [recursive]=false [verbose]=false
+		[one_file_system]=false [preserve_root_all]=false )
 	opt_get() { printf '%s' "${__opts[$1]}"; }
 	opt_set() { __opts[$1]=$2; }
 else
 	__opt_force=false; __opt_interactive=false; __opt_recursive=false; __opt_verbose=false
+	__opt_one_file_system=false; __opt_preserve_root_all=false
 	opt_get() { local __v="__opt_$1"; printf '%s' "${!__v}"; }
 	opt_set() { printf -v "__opt_$1" '%s' "$2"; }
 fi
@@ -1107,12 +1109,11 @@ volume_trash_zone() {
 	return 1
 }
 
-# Sets DELETE_KIND, DELETE_ZONE_PATH and DELETE_FULL when ITEM lies strictly inside a zone.
-# Judged by the real parent directory, so ".." and symlinked parents cannot move a path in
-# or out, and a final symlink is the link itself, not its target.
-delete_zone() {
-	local item=$1 dir base parent i
-	DELETE_ZONE_PATH=""
+# Sets CANONICAL_FULL to ITEM's real parent directory plus its last component, so ".." and
+# symlinked parents are resolved while a final symlink stays the link itself; a last component
+# of "." or ".." gives the real path. Fails when the parent cannot be resolved.
+canonical_full() {
+	local item=$1 dir base parent
 	while [[ $item == */ && $item != / ]]; do item=${item%/}; done
 	if [[ $item == */* ]]; then
 		dir=${item%/*}
@@ -1123,11 +1124,72 @@ delete_zone() {
 		base=$item
 	fi
 	if [[ $base == . || $base == .. ]]; then
-		DELETE_FULL=$(_real_dir "$item") || return 1
+		CANONICAL_FULL=$(_real_dir "$item") || return 1
 	else
 		parent=$(_real_dir "$dir") || return 1
-		DELETE_FULL=${parent%/}/$base
+		CANONICAL_FULL=${parent%/}/$base
 	fi
+}
+
+# Sets MOUNT_POINTS to the canonical mount points: RM_SAFE_MOUNTS_FILE or /proc/mounts, else
+# (macOS) the "DEV on PATH (TYPE, ...)" lines of /sbin/mount. Fails when the table cannot be read.
+mount_points() {
+	local mounts_file=${RM_SAFE_MOUNTS_FILE:-} dev mp_raw rest line mp
+	MOUNT_POINTS=()
+	if [[ -z $mounts_file && $OS != "Darwin" ]]; then mounts_file=/proc/mounts; fi
+	if [[ -n $mounts_file ]]; then
+		[[ -r $mounts_file ]] || return 1
+		while read -r dev mp_raw rest; do
+			[[ -n $mp_raw ]] || continue
+			mp=$mp_raw
+			[[ $mp != *\\* ]] || mp=$(_unescape_mount_path "$mp_raw")
+			MOUNT_POINTS+=("$mp")
+		done <"$mounts_file"
+		return 0
+	fi
+	while IFS= read -r line; do
+		[[ $line == *" on "*" ("* ]] || continue
+		mp=${line#* on }
+		MOUNT_POINTS+=("${mp% (*}")
+	done < <(/sbin/mount 2>/dev/null)
+	((${#MOUNT_POINTS[@]} > 0))
+}
+
+# GNU rm's --preserve-root=all refuses an operand that is a mount point, and --one-file-system
+# will not remove another file system mounted inside a directory operand. GNU skips just that
+# subtree; rm-safe refuses the whole operand, so nothing on either file system is touched. A
+# refusal is reported here and fails.
+mount_check() {
+	local item=$1 all one_fs=false mp
+	all=$(opt_get preserve_root_all)
+	[[ $(opt_get one_file_system) == true && $(opt_get recursive) == true ]] && one_fs=true
+	[[ $all == true || $one_fs == true ]] || return 0
+	if ! canonical_full "$item" || ! mount_points; then
+		echo "rm-safe: cannot read the mount table to honor --one-file-system or --preserve-root=all; '$item' not removed" >&2
+		return 1
+	fi
+	[[ -d $item && ! -L $item ]] || one_fs=false
+	for mp in ${MOUNT_POINTS[@]+"${MOUNT_POINTS[@]}"}; do
+		if [[ $all == true && $mp == "$CANONICAL_FULL" ]]; then
+			echo "rm-safe: refusing to remove '$item': it is a mount point (--preserve-root=all)" >&2
+			return 1
+		fi
+		if [[ $one_fs == true && $mp == "$CANONICAL_FULL"/* ]]; then
+			echo "rm-safe: refusing to remove '$item': $mp inside it is another file system (--one-file-system)" >&2
+			return 1
+		fi
+	done
+	return 0
+}
+
+# Sets DELETE_KIND, DELETE_ZONE_PATH and DELETE_FULL when ITEM lies strictly inside a zone.
+# Judged by the real parent directory, so ".." and symlinked parents cannot move a path in
+# or out, and a final symlink is the link itself, not its target.
+delete_zone() {
+	local i
+	DELETE_ZONE_PATH=""
+	canonical_full "$1" || return 1
+	DELETE_FULL=$CANONICAL_FULL
 	for i in ${DELETE_ZONES[@]+"${!DELETE_ZONES[@]}"}; do
 		if [[ $DELETE_FULL == "${DELETE_ZONES[i]}"/* ]]; then
 			DELETE_ZONE_PATH=${DELETE_ZONES[i]}
@@ -1335,6 +1397,8 @@ show_help() {
 		  -i, --interactive  Prompt before every removal
 		  -r, --recursive    Remove directories recursively (atomic operation)
 		  -v, --verbose      Explain what is being done
+		  --one-file-system  With -r, refuse a directory that has another file system mounted inside it
+		  --preserve-root[=all]  Never remove "/" (always in force); =all also refuses a mount point
 		  -a, --about        Show a one-line description of this tool
 		  -h, --help         Show this help
 		  --test             Run integrated test suite
@@ -1378,8 +1442,9 @@ show_help() {
 
 		  Caution: scripts that expect 'rm' to permanently delete (e.g., log rotate/
 		  compress jobs) will move files to trash when this shim is on PATH; trash
-		  may grow until emptied. Such scripts should call the system rm explicitly
-		  (e.g., /bin/rm or REAL_RM=/bin/rm rm) if deletion is intended.
+		  may grow until emptied. Files in the system temp directory are deleted
+		  outright; elsewhere, such scripts should use OBLITERATE=1 rm if deletion
+		  is intended.
 
 		  Sudo Integration (portable guidance):
 		    - macOS defaults keep user PATH: putting a wrapper 'rm' in ~/bin that
@@ -1687,7 +1752,19 @@ main() {
 				run_tests
 				exit $?
 				;;
+			--one-file-system) opt_set one_file_system true ;;
+			# GNU rm's default, always in force here: "/" is never removed (see the operand loop).
+			--preserve-root) ;;
+			--preserve-root=all) opt_set preserve_root_all true ;;
+			--no-preserve-root)
+				echo "rm-safe: --no-preserve-root is not supported: '/' is never removed" >&2
+				exit 1
+				;;
 			--)               shift; break ;;
+			--*)
+				echo "rm-safe: Invalid option: $1" >&2
+				exit 1
+				;;
 			-*)
 				# Handle combined options
 				local flags="${1#-}"
@@ -1754,7 +1831,7 @@ main() {
 	export VERBOSE=$(opt_get verbose)
 
 	# Process items
-	local exit_code=0
+	local exit_code=0 root_check
 	for item in "$@"; do
 		[[ -z $item ]] && continue
 
@@ -1768,12 +1845,25 @@ main() {
 			continue
 		fi
 
+		# GNU rm's --preserve-root, on by default and not negotiable here: never "/", even with -f.
+		# (pwd -P keeps a leading "//", which POSIX lets name the root too.)
+		if [[ -d $item && ! -L $item ]] && root_check=$(_real_dir "$item") && [[ $root_check == / || $root_check == // ]]; then
+			echo "rm-safe: refusing to remove '$item': it is the root directory" >&2
+			exit_code=1
+			continue
+		fi
+
 		# Check directory without recursive
 		if [[ -d $item && ! -L $item && "$(opt_get recursive)" == false ]]; then
 			local resolved_item=""
 			echo "rm-safe: '$item': Is a directory (use -r)" >&2
 			resolve_path_into resolved_item "$item"
 			log_action "FAIL_ISDIR" "$resolved_item"
+			exit_code=1
+			continue
+		fi
+
+		if ! mount_check "$item"; then
 			exit_code=1
 			continue
 		fi

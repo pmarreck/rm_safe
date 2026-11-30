@@ -16,6 +16,7 @@ Features
 - Requires explicit confirmation before `truncate` shrinks an existing file.
 - Requires explicit confirmation before `dd` writes to an existing `of=` target.
 - Refuses to touch protected locations (`/`, `/etc`, `/nix/store`, the Trash's own `files/`, `info/` and log directories, etc.) unless confirmed at a terminal or forced with `-f`, which moves them to the Trash. A refusal exits non-zero, so a caller can tell the path was not removed; declining an `-i` question exits 0, as in GNU rm. Without a terminal, every confirmation answers no.
+- Accepts GNU rm's `--one-file-system` and `--preserve-root[=all]`, which scripts written for coreutils pass. `/` is never removed, even with `-f`. `--preserve-root=all` refuses an operand that is a mount point, and `--one-file-system` refuses a directory that has another file system mounted inside it; where GNU rm would skip just that subtree, rm-safe leaves the whole operand alone and exits non-zero. Both read the mount table (`/proc/mounts`, or `mount` on macOS) and refuse when it cannot be read. `--no-preserve-root` and unknown options are refused by name.
 - Works with sudo via a wrapper, not shell aliases.
 - Restores manual trash entries with `--undo` or `--undo-picker` (gum or fzf).
 - Prints the Trash action log, newest first, with `--log`, or only the newest N entries with `--log=N`. A plain `--log` refuses a log of more than 10,000 entries (`RM_SAFE_LOG_LIMIT` changes the limit).

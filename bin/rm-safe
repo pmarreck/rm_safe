@@ -760,6 +760,8 @@ local opts = {
 	interactive = false,
 	recursive = false,
 	verbose = false,
+	one_file_system = false, -- GNU --one-file-system
+	preserve_root_all = false, -- GNU --preserve-root=all
 }
 
 local PREFIX_PROTECTED = {
@@ -1529,6 +1531,58 @@ local function delete_zone(item)
 	return found, full
 end
 
+-- Canonical mount points: RM_SAFE_MOUNTS_FILE or /proc/mounts, else (macOS) the "DEV on PATH
+-- (TYPE, ...)" lines of /sbin/mount. nil when the table cannot be read.
+local function mount_points()
+	local points = {}
+	local mounts_file = os.getenv("RM_SAFE_MOUNTS_FILE")
+	if (not mounts_file or mounts_file == "") and ffi.os ~= "OSX" then mounts_file = "/proc/mounts" end
+	if mounts_file and mounts_file ~= "" then
+		local f = io.open(mounts_file, "r")
+		if not f then return nil end
+		for line in f:lines() do
+			local raw = line:match("^%S+%s+(%S+)")
+			if raw then points[#points + 1] = unescape_mount_path(raw) end
+		end
+		f:close()
+		return points
+	end
+	local out = capture_stdout("/sbin/mount 2>/dev/null")
+	for line in out:gmatch("[^\n]+") do
+		local mp = line:match("^.- on (.+) %(")
+		if mp then points[#points + 1] = mp end
+	end
+	return #points > 0 and points or nil
+end
+
+-- GNU rm's --preserve-root=all refuses an operand that is a mount point, and --one-file-system
+-- will not remove another file system mounted inside a directory operand. GNU skips just that
+-- subtree; rm-safe refuses the whole operand, so nothing on either file system is touched. A
+-- refusal is reported here and returns false.
+local function mount_check(item)
+	if not opts.preserve_root_all and not (opts.one_file_system and opts.recursive) then return true end
+	local abs = resolve_path(item)
+	local parent = real_dir(dirname(abs))
+	local full = parent and path_join(parent, basename(abs))
+	local points = full and mount_points()
+	if not points then
+		stderr_write("rm-safe: cannot read the mount table to honor --one-file-system or --preserve-root=all; '" .. item .. "' not removed\n")
+		return false
+	end
+	local inside_ok = not (opts.one_file_system and opts.recursive and is_directory_nonlink(item))
+	for _, mp in ipairs(points) do
+		if opts.preserve_root_all and mp == full then
+			stderr_write("rm-safe: refusing to remove '" .. item .. "': it is a mount point (--preserve-root=all)\n")
+			return false
+		end
+		if not inside_ok and mp:sub(1, #full + 1) == full .. "/" then
+			stderr_write("rm-safe: refusing to remove '" .. item .. "': " .. mp .. " inside it is another file system (--one-file-system)\n")
+			return false
+		end
+	end
+	return true
+end
+
 -- Every zone kind delete_zone returns, in notice order, with the reason the notice gives, and the
 -- items actually deleted outright in each, for the notice the rm shim asks for.
 local DELETE_KINDS = {
@@ -1656,6 +1710,8 @@ Options:
   -i, --interactive  Prompt before every removal
   -r, --recursive    Remove directories recursively (atomic operation)
   -v, --verbose      Explain what is being done
+  --one-file-system  With -r, refuse a directory that has another file system mounted inside it
+  --preserve-root[=all]  Never remove "/" (always in force); =all also refuses a mount point
   -a, --about        Show a one-line description of this tool
   -h, --help         Show this help
   --test             Run integrated test suite
@@ -1799,6 +1855,18 @@ while i <= #args do
 			undo_offset_arg = args[i + 1]
 			i = i + 1
 		end
+	elseif a == "--one-file-system" then
+		opts.one_file_system = true
+	elseif a == "--preserve-root" then
+		-- GNU rm's default, always in force here: "/" is never removed (see the operand loop).
+	elseif a == "--preserve-root=all" then
+		opts.preserve_root_all = true
+	elseif a == "--no-preserve-root" then
+		stderr_write("rm-safe: --no-preserve-root is not supported: '/' is never removed\n")
+		exit_with(1)
+	elseif a:sub(1, 2) == "--" then
+		stderr_write("rm-safe: Invalid option: " .. a .. "\n")
+		exit_with(1)
 	elseif a:sub(1, 1) == "-" and a ~= "-" then
 		local flags = a:sub(2)
 		for k = 1, #flags do
@@ -1875,9 +1943,15 @@ for _, item in ipairs(operands) do
 				log_action("FAIL_NOEXIST", item)
 				exit_code = 1
 			end
+		elseif is_directory_nonlink(item) and real_dir(item) == "/" then
+			-- GNU rm's --preserve-root, on by default and not negotiable here: never "/", even with -f.
+			stderr_write("rm-safe: refusing to remove '" .. item .. "': it is the root directory\n")
+			exit_code = 1
 		elseif is_directory_nonlink(item) and not opts.recursive then
 			stderr_write("rm-safe: '" .. item .. "': Is a directory (use -r)\n")
 			log_action("FAIL_ISDIR", resolve_path(item))
+			exit_code = 1
+		elseif not mount_check(item) then
 			exit_code = 1
 		else
 			local zone, full = delete_zone(item)

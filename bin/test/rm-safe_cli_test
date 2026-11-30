@@ -40,4 +40,102 @@ else
 	fi
 fi
 
+# GNU rm long options that callers such as build scripts pass are accepted: the four argument
+# vectors from the 2026-10-13 report, plus plain --preserve-root and a different order. Options
+# rm-safe cannot honor are refused by name and touch nothing. Each row names the exit status,
+# whether the operand (a fresh directory) is gone or kept, and a pattern stderr must match.
+reset_trash
+((tests++))
+cli_fails=""
+classify() {
+	local want_rc=$1 want_effect=$2 want_err=$3 effect=gone
+	shift 3
+	"$REAL_RM" -rf "$WORK_DIR/cli-d"
+	mkdir -p "$WORK_DIR/cli-d"
+	printf 'x\n' > "$WORK_DIR/cli-d/f"
+	RM_SAFE_QUIET=1 run_cmd "$@" -- "$WORK_DIR/cli-d"
+	[[ -e $WORK_DIR/cli-d ]] && effect=kept
+	# shellcheck disable=SC2053 # want_err is a pattern.
+	if [[ $RM_RC -ne $want_rc || $effect != "$want_effect" || $RM_ERR != $want_err ]]; then
+		cli_fails+=" [$*: rc=$RM_RC $effect: $RM_ERR]"
+	fi
+}
+classify 0 gone '' -r
+classify 0 gone '' -r --one-file-system
+classify 0 gone '' -r --preserve-root=all
+classify 0 gone '' -r --one-file-system --preserve-root=all
+classify 0 gone '' -r --preserve-root
+classify 0 gone '' --preserve-root=all -r --one-file-system
+classify 1 kept 'rm-safe: Invalid option: --bogus' -r --bogus
+classify 1 kept 'rm-safe: Invalid option: --preserve-root=some' -r --preserve-root=some
+classify 1 kept "rm-safe: --no-preserve-root is not supported*" -r --no-preserve-root
+classify 1 kept 'rm-safe: Invalid option: -x' -rx
+if [[ -z $cli_fails ]]; then
+	echo "OK GNU long options are accepted and unknown options are refused by name"
+else
+	printf 'FAIL option classifier:%s\n' "$cli_fails" >&2
+	((fails++))
+fi
+
+# --one-file-system refuses a directory with another file system mounted inside it, and
+# --preserve-root=all refuses an operand that is a mount point, whether it would go to the Trash
+# or be deleted outright; later operands still run. Without those options nothing is refused, and
+# an unreadable mount table refuses rather than guesses. RM_SAFE_MOUNTS_FILE supplies the table.
+reset_trash
+((tests++))
+mkdir -p "$TEMP_ZONE"
+work_real=$(cd -P "$WORK_DIR" && pwd -P)
+zone_real=$(cd -P "$TEMP_ZONE" && pwd -P)
+mounts="$TEST_DIR/mounts"
+for d in "$WORK_DIR/m-inner/sub" "$WORK_DIR/m-point" "$WORK_DIR/m-plain" "$TEMP_ZONE/m-inner/sub" "$TEMP_ZONE/m-point"; do
+	mkdir -p "$d"
+	printf 'x\n' > "$d/f"
+done
+printf 'tmpfs %s tmpfs rw 0 0\n' "$work_real/m-inner/sub" "$work_real/m-point" "$zone_real/m-inner/sub" "$zone_real/m-point" > "$mounts"
+mount_run() { RM_SAFE_QUIET=1 RM_SAFE_MOUNTS_FILE=${MOUNTS_FILE:-$mounts} run_cmd "$@"; }
+mount_fails=""
+mount_run -r --one-file-system -- "$WORK_DIR/m-inner" "$WORK_DIR/m-plain"
+[[ $RM_RC -ne 0 && -f $WORK_DIR/m-inner/sub/f && ! -e $WORK_DIR/m-plain && $RM_ERR == *"$work_real/m-inner/sub"*--one-file-system* ]] ||
+	mount_fails+=" [--one-file-system, Trash: rc=$RM_RC $RM_ERR]"
+mount_run -r --one-file-system -- "$TEMP_ZONE/m-inner"
+[[ $RM_RC -ne 0 && -f $TEMP_ZONE/m-inner/sub/f ]] || mount_fails+=" [--one-file-system, temp: rc=$RM_RC $RM_ERR]"
+mount_run -r --preserve-root=all -- "$WORK_DIR/m-point"
+[[ $RM_RC -ne 0 && -f $WORK_DIR/m-point/f && $RM_ERR == *"mount point"*--preserve-root=all* ]] ||
+	mount_fails+=" [--preserve-root=all, Trash: rc=$RM_RC $RM_ERR]"
+mount_run -r --preserve-root=all -- "$TEMP_ZONE/m-point"
+[[ $RM_RC -ne 0 && -f $TEMP_ZONE/m-point/f ]] || mount_fails+=" [--preserve-root=all, temp: rc=$RM_RC $RM_ERR]"
+MOUNTS_FILE="$TEST_DIR/no-such-mounts" mount_run -r --one-file-system -- "$WORK_DIR/m-point"
+[[ $RM_RC -ne 0 && -f $WORK_DIR/m-point/f && $RM_ERR == *"mount table"* ]] || mount_fails+=" [unreadable table: rc=$RM_RC $RM_ERR]"
+mount_run -r --preserve-root=all -- "$WORK_DIR/m-inner"
+[[ $RM_RC -eq 0 && ! -e $WORK_DIR/m-inner ]] || mount_fails+=" [=all checks only the operand: rc=$RM_RC $RM_ERR]"
+mount_run -r -- "$WORK_DIR/m-point" "$TEMP_ZONE/m-inner"
+[[ $RM_RC -eq 0 && ! -e $WORK_DIR/m-point && ! -e $TEMP_ZONE/m-inner ]] || mount_fails+=" [no options: rc=$RM_RC $RM_ERR]"
+# The host's own mount table (/proc/mounts, or /sbin/mount on macOS) must be readable: with no
+# override, an ordinary directory is still removed under both options.
+mkdir -p "$WORK_DIR/m-host/sub"
+capture env -u RM_SAFE_MOUNTS_FILE HOME="$HOME_DIR" XDG_DATA_HOME="$XDG_DIR" PATH="$PATH_BASE" RM_SAFE_QUIET=1 \
+	rm-safe -r --one-file-system --preserve-root=all -- "$WORK_DIR/m-host"
+[[ $rc -eq 0 && ! -e $WORK_DIR/m-host ]] || mount_fails+=" [host mount table: rc=$rc $err]"
+if [[ -z $mount_fails ]]; then
+	echo "OK --one-file-system and --preserve-root=all refuse what GNU rm would not remove"
+else
+	printf 'FAIL mount options:%s\n' "$mount_fails" >&2
+	((fails++))
+fi
+
+# GNU rm's default --preserve-root: "/" is never removed, even with -f. Tested without -r, so a
+# regression stops at the "Is a directory" check instead of going any further.
+((tests++))
+root_fails=""
+for root in / // /.; do
+	RM_SAFE_QUIET=1 run_cmd -f "$root"
+	[[ $RM_RC -ne 0 && $RM_ERR == *"refusing to remove '$root'"*"root directory"* ]] || root_fails+=" [$root: rc=$RM_RC $RM_ERR]"
+done
+if [[ -z $root_fails ]]; then
+	echo "OK the root directory is refused even with -f"
+else
+	printf 'FAIL root refusal:%s\n' "$root_fails" >&2
+	((fails++))
+fi
+
 rm_safe_test_summary
