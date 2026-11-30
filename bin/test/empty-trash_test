@@ -138,13 +138,38 @@ if [[ $(id -u) -ne 0 ]]; then
 	fi
 fi
 
+# --match=GLOB (repeatable) keeps everything whose original name (from its .trashinfo, else its
+# name in the Trash) matches none of the patterns; it combines with --dry-run and --older-than.
+((tests++))
+stub_uname Linux
+make_linux_fixture match
+printf 'note\n' >"$trash/files/.llmsend-note.a1"; trashinfo "$trash/info/.llmsend-note.a1.trashinfo" /home/u/inbox/.llmsend-note.a1 "$new_date"
+printf 'note\n' >"$trash/files/renamed.2"; trashinfo "$trash/info/renamed.2.trashinfo" /home/u/inbox/.llmsend-note.b2 "$old_date"
+printf 'note\n' >"$trash/files/.llmsend-note.c3"
+run_et --dry-run --match='.llmsend-note.*'; match_dry=$e_out match_dry_rc=$e_rc
+run_et --yes --match='.llmsend-note.*' --older-than=30; match_old_rc=$e_rc
+match_old_left=$([[ -e $trash/files/renamed.2 ]] && echo renamed.2)
+match_old_kept=$([[ -e $trash/files/.llmsend-note.a1 ]] && echo yes)
+run_et --yes --match='.llmsend-note.*' --match='old.*'; match_rc=$e_rc
+if [[ $match_dry_rc -eq 0 && $match_dry == *".llmsend-note.a1"* && $match_dry == *renamed.2* && $match_dry == *".llmsend-note.c3"* &&
+	$match_dry != *old.txt* && $match_dry != *new-dir* && $match_old_rc -eq 0 && -z $match_old_left && $match_old_kept == yes &&
+	$match_rc -eq 0 && ! -e $trash/files/.llmsend-note.a1 && ! -e $trash/files/.llmsend-note.c3 && ! -e $trash/files/old.txt &&
+	-d $trash/files/new-dir && -L $trash/files/link && -f $trash/files/noinfo.bin && -f $vol/.Trash-$uid/files/v.txt ]]; then
+	echo "✓ empty-trash --match deletes only entries whose original name matches"
+else
+	echo "✗ empty-trash --match (dry rc=$match_dry_rc, older rc=$match_old_rc [left: $match_old_left], rc=$match_rc): $e_err | left: $(ls -A "$trash/files" | tr '\n' ' ') | dry: $match_dry" >&2
+	((fails++))
+fi
+
 # The macOS layout: Finder entries at the top of ~/.Trash and rm-safe's files/ and info/ go, the
-# rm-safe log and .DS_Store stay, and /Volumes/V/.Trashes/UID is emptied too.
+# rm-safe log and .DS_Store stay, and /Volumes/V/.Trashes/UID is emptied too. rm-safe's own
+# .rm-safe-* state at the Trash root (an in-flight cross-device move) is never an entry.
 ((tests++))
 stub_uname Darwin
 fx="$test_dir/darwin" home="$fx/home" xdg="$fx/unused" trash="$fx/home/.Trash" vol=""
-mkdir -p "$trash/files" "$trash/info" "$trash/rm-safe-log" "$trash/finder-dir" "$fx/Volumes/V/.Trashes/$uid" "$fx/outside"
+mkdir -p "$trash/files" "$trash/info" "$trash/rm-safe-log" "$trash/finder-dir" "$fx/Volumes/V/.Trashes/$uid" "$fx/outside" "$trash/.rm-safe-staging.abc123"
 : >"$fx/mounts"
+printf 'moving\n' >"$trash/.rm-safe-staging.abc123/in-flight"
 printf 'f\n' >"$trash/finder-file"; printf 'd\n' >"$trash/finder-dir/x"; printf 'ds\n' >"$trash/.DS_Store"
 printf 'r\n' >"$trash/files/rs.txt"; trashinfo "$trash/info/rs.txt.trashinfo" /Users/u/rs.txt "$old_date"
 printf 'v\n' >"$fx/Volumes/V/.Trashes/$uid/vol-item"
@@ -152,7 +177,7 @@ printf 'precious\n' >"$fx/outside/precious"; ln -s "$fx/outside/precious" "$tras
 run_et --yes
 if [[ $e_rc -eq 0 && ! -e $trash/finder-file && ! -e $trash/finder-dir && ! -L $trash/finder-link && -f $fx/outside/precious &&
 	-z $(ls -A "$trash/files") && -z $(ls -A "$trash/info") && -d $trash/rm-safe-log && -f $trash/.DS_Store &&
-	-z $(ls -A "$fx/Volumes/V/.Trashes/$uid") ]]; then
+	-f $trash/.rm-safe-staging.abc123/in-flight && -z $(ls -A "$fx/Volumes/V/.Trashes/$uid") ]]; then
 	echo "✓ empty-trash empties the macOS Trash layout and volume .Trashes"
 else
 	echo "✗ empty-trash macOS layout (rc=$e_rc): $e_err | left: $(ls -A "$trash" | tr '\n' ' ')" >&2

@@ -15,7 +15,7 @@ PROG=empty-trash
 
 usage() {
 	cat <<'EOF'
-Usage: empty-trash [--dry-run] [--older-than=DAYS] [--yes]
+Usage: empty-trash [--dry-run] [--older-than=DAYS] [--match=GLOB]... [--yes]
 
 Permanently deletes what is in your Trash: the home Trash (XDG Trash on Linux,
 ~/.Trash on macOS) and your own Trash on each mounted volume. It cannot be undone.
@@ -24,6 +24,9 @@ Permanently deletes what is in your Trash: the home Trash (XDG Trash on Linux,
   --older-than=DAYS  Only entries trashed more than DAYS days ago: the .trashinfo
                      DeletionDate, else the time the entry last changed, which a
                      move into the Trash sets.
+  --match=GLOB       Only entries whose original name (from the .trashinfo record,
+                     else the name in the Trash) matches the shell pattern GLOB.
+                     Repeat it to match any of several patterns. Quote the pattern.
   --yes              Delete without asking. Otherwise empty-trash asks at a
                      terminal, and refuses when there is no terminal to ask.
 
@@ -37,10 +40,13 @@ die_usage() { echo "$PROG: $*" >&2; echo "Try '$PROG --help' for more informatio
 die() { echo "$PROG: $*" >&2; exit 1; }
 
 dry_run=false yes=false older_days=""
+MATCHES=()
 for arg in "$@"; do
 	case $arg in
 		--dry-run) dry_run=true ;;
 		--yes) yes=true ;;
+		--match=?*) MATCHES+=("${arg#--match=}") ;;
+		--match=) die_usage "--match needs a pattern" ;;
 		--older-than=*)
 			older_days=${arg#--older-than=}
 			[[ $older_days =~ ^[0-9]+$ ]] || die_usage "--older-than needs a whole number of days, not '$older_days'"
@@ -161,10 +167,22 @@ fi
 
 ctime_of() { stat -c %Z -- "$1" 2>/dev/null || stat -f %c -- "$1" 2>/dev/null; }
 
+# True when no --match was given, or NAME matches one of the patterns.
+matches() {
+	local pattern
+	((${#MATCHES[@]} == 0)) && return 0
+	for pattern in "${MATCHES[@]}"; do
+		# shellcheck disable=SC2053 # pattern is a glob on purpose.
+		[[ $1 == $pattern ]] && return 0
+	done
+	return 1
+}
+
 # add_target PATH INFO: the entry and its .trashinfo record (empty when it has none; PATH itself
-# for a record whose entry is gone, which supplies its own date), unless --older-than keeps it.
+# for a record whose entry is gone, which supplies its own date), unless --match or
+# --older-than keeps it.
 add_target() {
-	local path=$1 info=$2 line orig="" deleted="" ctime kind kib
+	local path=$1 info=$2 line orig="" deleted="" ctime kind kib name
 	if [[ -n $info && -f $info && ! -L $info ]]; then
 		while IFS= read -r line || [[ -n $line ]]; do
 			case $line in
@@ -177,6 +195,13 @@ add_target() {
 	else
 		info=""
 	fi
+	# The original name, else the name in the Trash (a record's, without its .trashinfo).
+	name=${orig##*/}
+	if [[ -z $name ]]; then
+		name=${path##*/}
+		name=${name%.trashinfo}
+	fi
+	matches "$name" || return 0
 	if [[ -n $cutoff_epoch ]]; then
 		if [[ $deleted =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2} ]]; then
 			[[ ${deleted:0:19} < $cutoff_stamp ]] || return 0
@@ -225,14 +250,15 @@ collect_xdg() {
 	fi
 }
 
-# Finder puts entries at the top of the Trash; .DS_Store is Finder's own, and in the home Trash
-# files/, info/ and rm-safe-log/ belong to rm-safe.
+# Finder puts entries at the top of the Trash; .DS_Store is Finder's own, in the home Trash
+# files/, info/ and rm-safe-log/ belong to rm-safe, and .rm-safe-* is rm-safe's own state, such
+# as a private staging directory holding an item in the middle of a cross-device move.
 collect_finder() {
 	local root=$1 kind=$2 entry name
 	for entry in "$root"/*; do
 		name=${entry##*/}
 		case $name in
-			. | .. | .DS_Store) continue ;;
+			. | .. | .DS_Store | .rm-safe-*) continue ;;
 			files | info | rm-safe-log) [[ $kind == finder-home ]] && continue ;;
 		esac
 		add_target "$entry" ""

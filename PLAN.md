@@ -12,7 +12,9 @@ Open work in priority order. Completed items retire to docs/PLAN_LOG.md; backgro
 - [x] Narrow protection: entries inside /var/cache, /var/log and /var/tmp go to the Trash like anything else (the directories themselves, /var/lib, /etc, /usr and /nix/store stay protected); protect macOS's /private/etc and /private/var aliases, which lexical matching missed; the -f refusal names the real ways out; RM_SAFE_SYSTEM_ROOT test seam so all of it is tested on fixtures. Both implementations. (done 2026-11-30 01:08 EST)
 - [x] Add a cross-platform (macOS, Linux) empty-trash command so agents never rm the Trash (Peter 2026-11-29, via the orchestrator): home and volume Trashes, logged targets, --dry-run, optional --older-than, no symlink following, fixture-only tests; docs say agents ask Peter before running it. (done 2026-11-30 01:12 EST)
 - [x] May agents run empty-trash unprompted? Answer: no; agents run it only when Peter asks (Peter, 2026-11-30, via the orchestrator). The README's "ask first" wording stands, and the canonical agent brief says the same. (done 2026-11-30 13:22 EST)
-- [ ] Ask Peter (pending with the orchestrator): should rm-safe-log, which grows without bound (an earlier note measured 178 MB), be pruned, by empty-trash or a separate retention option? Until he decides, the log is kept.
+- [x] Should rm-safe-log, which grows without bound (an earlier note measured 178 MB), be pruned? Answer: yes, with the Trash: log entries and the Trash entries they reference are discarded after 30 days, checked at most once a day by a process a normal rm-safe run forks; no daemon (Peter, 2026-11-30, via the orchestrator). (done 2026-11-30 13:34 EST)
+- [x] empty-trash --match=GLOB (repeatable; the original name from .trashinfo, else the Trash name), so the 381 .llmsend-note.* copies can be emptied alone; and never treat rm-safe's own .rm-safe-* state at a Trash root (in-flight cross-device staging) as an entry (inbox 2026-11-30). (done 2026-11-30 13:40 EST)
+- [ ] 30-day retention: once a day a normal rm-safe run forks `empty-trash --retention`, which expires Trash entries and log fragments older than RM_SAFE_RETENTION_DAYS (default 30), deleting through atomic renames into a private staging dir so it never races --undo; lock only dedupes; injectable clock; fixture-only tests (inbox 2026-11-30).
 
 ## Decisions for Peter
 
@@ -22,8 +24,6 @@ Open work in priority order. Completed items retire to docs/PLAN_LOG.md; backgro
 ## Follow-ups
 
 
-- [x] `sha256_hex_short` shelled out only to `shasum`, which is absent in the nix sandbox (coreutils provides `sha256sum`), so long-path fragments were all named "unhashed". Both implementations now try sha256sum first; the missing-tool test guards (env PATH=… command -v, which can never succeed) now use type -P. (done 2026-11-29 21:57 EST)
-- [x] `bin/rm` dispatches to the luajit impl on `command -v luajit` alone; does that need an explicit test? Answer: it already has one. rm_override_test Test 1 dispatches to rm-safe with a stub luajit that does nothing (so presence alone decides), Test 5 falls back to rm-safe.bash with no luajit, and fs_shim_test runs rm-safe under a bare luajit end to end. (done 2026-11-29 21:58 EST)
 
 ## Recently completed
 

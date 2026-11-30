@@ -90,6 +90,7 @@ alike, so that nobody has to point `rm` at it:
 ```sh
 empty-trash --dry-run          # list what would go, with sizes
 empty-trash --older-than=30    # only entries trashed more than 30 days ago
+empty-trash --match='*.log'    # only entries whose original name matches (repeatable)
 empty-trash                    # asks at a terminal; --yes skips the question
 ```
 
