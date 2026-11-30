@@ -16,6 +16,9 @@
 # Deliberately NOT `set -e`: commands under test are expected to fail.
 
 set -u
+# No daily retention maintainer may start in the background during these runs, and nothing may
+# see the host's volumes (an empty mount table; a volumes directory that cannot exist).
+export RM_SAFE_RETENTION_DAYS=0 RM_SAFE_MOUNTS_FILE=/dev/null RM_SAFE_VOLUMES_DIR=/dev/null/none
 
 fails=0
 tests=0

@@ -24,6 +24,11 @@ trap '"$REAL_RM" -rf "$test_dir"' EXIT
 # exercise the Trash, so the temp-directory rule gets an empty zone of its own.
 mkdir -p "$test_dir/temp-zone"
 export RM_SAFE_TEMP_DIRS="$test_dir/temp-zone"
+# No daily retention maintainer may start in the background and race a suite's assertions.
+export RM_SAFE_RETENTION_DAYS=0
+# No suite may see the host's volumes: an empty mount table, and a volumes directory that cannot
+# exist. Tests pass their own fixture table and volumes directory per call.
+export RM_SAFE_MOUNTS_FILE=/dev/null RM_SAFE_VOLUMES_DIR=/dev/null/none
 
 # PATH must still contain bash/dirname/etc for the shim's shebang; avoid rm-safe presence.
 # The Nix build sandbox has none of the system directories, so the check passes its own

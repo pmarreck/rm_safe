@@ -31,6 +31,13 @@ WORK_DIR="$TEST_DIR/work"
 # temp-directory rule its own zone so every other test still exercises the Trash.
 TEMP_ZONE="$TEST_DIR/temp-zone"
 export RM_SAFE_TEMP_DIRS="$TEMP_ZONE"
+# No daily retention maintainer may start in the background and race a suite's assertions;
+# rm-safe_retention_test turns it on per call, in the foreground.
+export RM_SAFE_RETENTION_DAYS=0
+# No suite may see the host's volumes: an empty mount table, and a volumes directory that cannot
+# exist. A test that needs the host table opts in with `env -u RM_SAFE_MOUNTS_FILE`. (A test run
+# without these once expired real entries in a mounted volume's Trash; see MEMORIES.)
+export RM_SAFE_MOUNTS_FILE=/dev/null RM_SAFE_VOLUMES_DIR=/dev/null/none
 BIN_DIR="$TEST_DIR/bin"
 BASH_DIR="$(dirname "$(command -v bash)")"
 HOST_PATH="$PATH"

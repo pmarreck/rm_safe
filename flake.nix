@@ -82,6 +82,8 @@
               head -c 1024 $out/bin/rm | grep -q '^# rm override shim:'
               # The wrapped unlink must find the packaged rm shim beside it and trash a file.
               export HOME=$TMPDIR/check-home XDG_DATA_HOME=$TMPDIR/check-xdg RM_SAFE_TEMP_DIRS=/nonexistent
+              # No detached retention maintainer inside the build, and no host volumes in view.
+              export RM_SAFE_RETENTION_DAYS=0 RM_SAFE_MOUNTS_FILE=/dev/null RM_SAFE_VOLUMES_DIR=/dev/null/none
               mkdir -p $HOME $XDG_DATA_HOME
               echo smoke > $TMPDIR/unlink-smoke
               $out/bin/unlink $TMPDIR/unlink-smoke

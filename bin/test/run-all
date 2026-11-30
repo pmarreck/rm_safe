@@ -6,6 +6,10 @@
 # Linux CI). Exits non-zero if any RUN lane fails.
 
 set -uo pipefail
+# No daily retention maintainer may start in the background and race a suite; the suites that
+# test it turn it on per call, in the foreground. No suite may see the host's volumes either: an
+# empty mount table and a volumes directory that cannot exist, unless a test opts in.
+export RM_SAFE_RETENTION_DAYS=0 RM_SAFE_MOUNTS_FILE=/dev/null RM_SAFE_VOLUMES_DIR=/dev/null/none
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SUITE="$REPO_ROOT/bin/test/impl-suites"
 SHIM_SUITES="$REPO_ROOT/bin/test/shim-suites"
