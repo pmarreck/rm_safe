@@ -177,7 +177,7 @@ Claude Code / AI agent integration
 
   Any Bash tool call containing `rm` (but not `rm-safe`) will be rejected before execution. The agent sees the block message and retries with `rm-safe`.
 
-  A finer hook can let plain `rm` through when `type -P rm` resolves to this shim. Recognize it by content: `bin/rm` is a `#!` script whose first kilobyte contains the line `# rm override shim:` (the test suite keeps it there). The shim's stderr report then tells the agent what each `rm` did: moved to the Trash, or deleted outright and why.
+  A finer hook can let plain `rm` through when `type -P rm` resolves to this shim. Recognize it by content: `bin/rm` and the wrapper the Nix package installs as `rm` are `#!` scripts whose first kilobyte contains the line `# rm override shim:` (the test suite and the package's install check keep it there). The shim's stderr report then tells the agent what each `rm` did: moved to the Trash, or deleted outright and why.
 
 Concurrency
 - Any number of `rm-safe` processes may trash same-named items at once. A Trash name is reserved by creating its `.trashinfo` with `O_CREAT|O_EXCL` (the XDG Trash spec's protocol, shared with gio and trash-cli), and the item moves in with a no-replace rename (`renameat2(RENAME_NOREPLACE)` on Linux, `renamex_np(RENAME_EXCL)` on macOS), so an existing Trash entry is never overwritten. Cross-device items are first moved into a private staging directory inside the Trash, then renamed into place atomically.

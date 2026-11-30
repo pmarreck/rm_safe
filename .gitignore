@@ -8,3 +8,6 @@ result-*
 # retired the cookies stopped being cleaned up. Ignore & sweep.
 .watchman-cookie-*
 .dirtree-state
+
+# LLMsend inbox notes are ephemeral and private.
+/inbox/

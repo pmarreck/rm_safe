@@ -74,6 +74,13 @@
             nativeBuildInputs = [ pkgs.makeWrapper ];
             dontConfigure = true;
             dontBuild = true;
+            # Agent hooks recognize the rm shim by the "# rm override shim:" header in its first
+            # KiB, so the wrapper that becomes $out/bin/rm must carry it as well.
+            doInstallCheck = true;
+            installCheckPhase = ''
+              test "$(head -c 2 $out/bin/rm)" = '#!'
+              head -c 1024 $out/bin/rm | grep -q '^# rm override shim:'
+            '';
             installPhase = ''
               mkdir -p $out/bin
               cp bin/rm-safe $out/bin/rm-safe-luajit
@@ -93,6 +100,8 @@
               # otherwise it would always fall back to the slower bash impl.
               wrapProgram $out/bin/rm \
                 --prefix PATH : ${pkgs.luajit}/bin:$out/bin:${lib.makeBinPath (runtimeDeps ++ [ pkgs.bashInteractive ])}
+              # The wrapper replaces the shim at $out/bin/rm; give it the shim's header.
+              sed -i '1a # rm override shim: Nix wrapper that runs .rm-wrapped, the rm_safe shim' $out/bin/rm
               wrapProgram $out/bin/rmdir \
 		--set REAL_FIND ${pkgs.findutils}/bin/find \
                 --prefix PATH : ${pkgs.luajit}/bin:$out/bin:${lib.makeBinPath (runtimeDeps ++ [ pkgs.bashInteractive ])}
@@ -133,6 +142,9 @@
             echo "run tests: bin/test/run-all"
           '';
         };
+
+        # The package build runs its install check (the rm wrapper keeps the shim's header).
+        checks.package = self.packages.${system}.rm-safe;
 
         checks.tests = pkgs.runCommand "rm-safe-tests"
           { nativeBuildInputs = checkDeps ++ [ luajitWithLfs ]; }
