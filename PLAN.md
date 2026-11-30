@@ -16,15 +16,14 @@ Open work in priority order. Completed items retire to docs/PLAN_LOG.md; backgro
 ## Decisions for Peter
 
 - [ ] Decide whether `unlink` should join the safe-trash surface.
-- [ ] Decide how to bring bin/rm-safe (1629 code lines) and bin/rm-safe.bash (1521) under the 500-line limit while each stays one installable executable the rm shim can exec (e.g. a build step that bundles modules), or record the single-file bypass with its reason.
+- [ ] Decide how to bring bin/rm-safe (1630 code lines) and bin/rm-safe.bash (1521) under the 500-line limit while each stays one installable executable the rm shim can exec (e.g. a build step that bundles modules), or record the single-file bypass with its reason.
 
 ## Follow-ups
 
 - [x] The packaged Nix `rm` (flake.nix wrapProgram) was a makeWrapper script without the `# rm override shim:` header, so on a host that puts the package's rm on PATH the dotfiles agent hook blocked every plain rm. The wrapper now carries the header, the package's install check enforces it, and checks.package joins the push gate. (done 2026-11-29 21:47 EST; commit 8149560)
 
 - [x] `sha256_hex_short` shelled out only to `shasum`, which is absent in the nix sandbox (coreutils provides `sha256sum`), so long-path fragments were all named "unhashed". Both implementations now try sha256sum first; the missing-tool test guards (env PATH=… command -v, which can never succeed) now use type -P. (done 2026-11-29 21:57 EST)
-- [ ] `bin/rm` dispatches to the luajit impl on `command -v luajit` alone. That is now correct (any luajit works), but it is worth an explicit test.
+- [x] `bin/rm` dispatches to the luajit impl on `command -v luajit` alone; does that need an explicit test? Answer: it already has one. rm_override_test Test 1 dispatches to rm-safe with a stub luajit that does nothing (so presence alone decides), Test 5 falls back to rm-safe.bash with no luajit, and fs_shim_test runs rm-safe under a bare luajit end to end. (done 2026-11-29 21:58 EST)
 
 ## Recently completed
 
-- [x] `--undo` restore uses the no-replace move with no pre-check (cross-device: copy-stage beside target); exclusive log fragments; private picker temp dir; tools invoked by path (immune to exported shell functions); bash posix mode (ln/ln -s) replaces BSD `mv -n`. Mutation-checked. (2026-11-08 EST)
