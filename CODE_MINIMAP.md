@@ -1,7 +1,9 @@
 # CODE_MINIMAP
 
 - README.md: Overview, usage, and platform notes.
-- PLAN.md: Active work plan and completion tracking.
+- PLAN.md: Open work in priority order, one line per item (format: planning-work skill).
+- docs/PLAN_LOG.md: Completed PLAN items, retired verbatim, append-only.
+- docs/plan_context/: Background and design notes for plan items (lfs-ffi-shim.md: why the FFI shim avoids `struct stat`).
 - LICENSE: MIT license text.
 - bin/rm-safe: Main LuaJIT rm-safe implementation.
 	- fs shim (RM_SAFE_FS_SHIM_BEGIN/END markers): FFI filesystem primitives (exists/lexists/is_link/is_dir/is_dir_nolink/mkdir/currentdir/dir) replacing luafilesystem, so any bare luajit can run it. Uses access(2)/readlink(2) rather than `struct stat` to avoid per-platform stat layouts; `dirent` is the only per-OS struct. bin/test/fs_shim_test extracts this block verbatim and diffs it against real lfs.
