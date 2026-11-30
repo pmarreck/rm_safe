@@ -5,6 +5,7 @@
 # the rm shim asks for (RM_SAFE_NOTICE=1).
 
 RM_SAFE_TEST_NAME=rm-safe-zones-test
+RM_SAFE_TEST_ALIAS_ROOT=1
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rm_safe_test_lib.bash"
 
 # Paths in the system temp directory are deleted outright, not trashed or logged. A directory

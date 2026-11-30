@@ -1,22 +1,58 @@
 #!/usr/bin/env bash
 
-# Reuse the CLI and zone contracts with exactly one transformation: their fixture root
-# goes through a symlink. /tmp -> /private/tmp on macOS must not change the result.
+# Bounded classifier checks through a symlinked parent, plus symlinked roots.
+# The complete CLI and zone contracts also use aliased fixtures, once per lane.
 RM_SAFE_TEST_NAME=rm-safe-path-alias-test
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rm_safe_test_lib.bash"
 
 mkdir -p "$TEST_DIR/physical"
 physical=$(cd -P -- "$TEST_DIR/physical" && pwd -P) || exit 1
 ln -s "$physical" "$TEST_DIR/alias" || exit 1
-for suite in rm-safe_cli_test rm-safe_zones_test; do
-	((tests++))
-	capture env TMPDIR="$TEST_DIR/alias" "$REPO_ROOT/bin/test/$suite"
-	if [[ $rc -eq 0 ]]; then
-		echo "OK $suite keeps its behavior through a symlinked fixture root"
+((tests++))
+check_parent_alias() {
+	local HOME_DIR="$TEST_DIR/alias/home" XDG_DIR="$TEST_DIR/alias/xdg"
+	local root="$TEST_DIR/alias/system" trash failures=""
+	if [[ $(uname) == Darwin ]]; then trash="$HOME_DIR/.Trash"; else trash="$XDG_DIR/Trash"; fi
+	mkdir -p "$HOME_DIR" "$XDG_DIR" "$root/etc" "$root/var/cache" || exit 1
+	printf 'kept\n' > "$root/etc/hosts"
+	printf 'payload\n' > "$root/var/cache/allowed"
+	RM_SAFE_SYSTEM_ROOT="$root" run_cmd -f "$root/etc/hosts"
+	[[ $RM_RC -ne 0 && $RM_ERR == *'is protected'* && $(cat "$root/etc/hosts") == kept ]] || failures+=" system"
+	RM_SAFE_SYSTEM_ROOT="$root" run_cmd "$root/var/cache/allowed"
+	[[ $RM_RC -eq 0 && ! -e $root/var/cache/allowed && $(cat "$trash/files/allowed") == payload ]] || failures+=" maintenance"
+	run_cmd -rf "$trash"
+	[[ $RM_RC -ne 0 && $RM_ERR == *'is protected'* && -d $trash/files ]] || failures+=" Trash-root"
+	run_cmd "$trash/files/allowed"
+	[[ $RM_RC -eq 0 && ! -e $trash/files/allowed && ! -e $trash/info/allowed.trashinfo ]] || failures+=" Trash-entry"
+	if [[ -z $failures ]]; then
+		echo "OK symlinked parents preserve protection, maintenance and Trash-entry classification"
 	else
-		printf 'FAIL %s through a symlink (rc=%s):\n%s\n%s\n' "$suite" "$rc" "$out" "$err" >&2
+		printf 'FAIL symlinked parent classification:%s\n' "$failures" >&2
 		((fails++))
 	fi
-done
+}
+check_parent_alias
+
+# Resolving a protection root must not drop protection of its own symlink entry.
+# The directory-entry spelling and the directory it names are both meaningful.
+((tests++))
+actual_trash="$TEST_DIR/actual-trash"
+actual_system="$TEST_DIR/actual-system"
+linked_system="$TEST_DIR/linked-system"
+mkdir -p "$actual_trash/files" "$actual_trash/info" "$actual_system" || exit 1
+printf 'kept\n' > "$actual_trash/files/kept"
+ln -s "$actual_trash" "$TRASH_BASE" || exit 1
+ln -s "$actual_system" "$linked_system" || exit 1
+RM_SAFE_SYSTEM_ROOT="$linked_system" run_cmd -rf "$linked_system"
+system_rc=$RM_RC system_err=$RM_ERR
+run_cmd -rf "$TRASH_BASE"
+if [[ $system_rc -ne 0 && $system_err == *'is protected'* && -L $linked_system &&
+	$RM_RC -ne 0 && $RM_ERR == *'is protected'* && -L $TRASH_BASE &&
+	$(cat "$actual_trash/files/kept") == kept ]]; then
+	echo "OK protection roots keep their symlink entries protected"
+else
+	printf 'FAIL linked protection roots (system=%s: %s; trash=%s: %s)\n' "$system_rc" "$system_err" "$RM_RC" "$RM_ERR" >&2
+	((fails++))
+fi
 
 rm_safe_test_summary

@@ -4,6 +4,7 @@
 # long options are accepted without weakening them, and unknown options are named.
 
 RM_SAFE_TEST_NAME=rm-safe-cli-test
+RM_SAFE_TEST_ALIAS_ROOT=1
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rm_safe_test_lib.bash"
 
 # A refused protected path exits non-zero, as GNU rm does when it refuses an operand, so a caller

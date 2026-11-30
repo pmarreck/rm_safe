@@ -106,6 +106,7 @@ get_trash_base() {
 # Initialize directories
 # Default configuration (will be set in init or overridden in tests)
 TRASH_BASE_DIR=""
+TRASH_BASE_ENTRY=""
 TRASH_FILES_DIR=""
 TRASH_INFO_DIR=""
 # Fragment-log design; see refactor commit 1167cc2 for the macOS TCC rationale.
@@ -141,6 +142,7 @@ readonly -a MAINTENANCE_DIRS=(
 # protected list can be checked without a real system file as an operand. It only adds
 # protection; the real system's stays in force.
 SYSTEM_ROOT=${RM_SAFE_SYSTEM_ROOT:-}
+SYSTEM_ROOT_ENTRY=""
 while [[ $SYSTEM_ROOT == */ ]]; do SYSTEM_ROOT=${SYSTEM_ROOT%/}; done
 
 readonly -a EXACT_PROTECTED=(
@@ -231,11 +233,21 @@ init() {
 		echo "rm-safe: Error: Cannot create trash directories" >&2
 		exit 1
 	}
+	canonical_full "$TRASH_BASE_DIR" || {
+		echo "rm-safe: Error: Cannot resolve trash directory entry" >&2
+		exit 1
+	}
+	TRASH_BASE_ENTRY=$CANONICAL_FULL
 	TRASH_BASE_DIR=$(_real_dir "$TRASH_BASE_DIR") || {
 		echo "rm-safe: Error: Cannot resolve trash directory" >&2
 		exit 1
 	}
 	if [[ -n $SYSTEM_ROOT ]]; then
+		canonical_full "$SYSTEM_ROOT" || {
+			echo "rm-safe: Error: Cannot resolve RM_SAFE_SYSTEM_ROOT entry" >&2
+			exit 1
+		}
+		SYSTEM_ROOT_ENTRY=$CANONICAL_FULL
 		SYSTEM_ROOT=$(_real_dir "$SYSTEM_ROOT") || {
 			echo "rm-safe: Error: Cannot resolve RM_SAFE_SYSTEM_ROOT" >&2
 			exit 1
@@ -838,7 +850,7 @@ is_protected() {
 
 	# Check if it's the trash itself
 	# Protect the entire fragment log subtree, not just one file.
-	[[ $path == "$TRASH_BASE_DIR" || $path == "$TRASH_FILES_DIR" ||
+	[[ $path == "$TRASH_BASE_DIR" || $path == "$TRASH_BASE_ENTRY" || $path == "$TRASH_FILES_DIR" ||
 	   $path == "$TRASH_INFO_DIR" ]] && return 0
 	if [[ -n $LOG_DIR && ( $path == "$LOG_DIR" || $path == "$LOG_DIR"/* ) ]]; then
 		return 0
@@ -853,7 +865,7 @@ is_protected() {
 
 	system_protected "$path" && return 0
 	if [[ -n $SYSTEM_ROOT ]]; then
-		[[ $path == "$SYSTEM_ROOT" ]] && return 0
+		[[ $path == "$SYSTEM_ROOT" || $path == "$SYSTEM_ROOT_ENTRY" ]] && return 0
 		[[ $path == "$SYSTEM_ROOT"/* ]] && { system_protected "${path#"$SYSTEM_ROOT"}"; return; }
 	fi
 	return 1

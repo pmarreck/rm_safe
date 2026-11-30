@@ -25,7 +25,16 @@ if ! TEST_DIR=$(_mk_tmpdir "${RM_SAFE_TEST_NAME:-rm-safe-test}") || [[ -z $TEST_
 	echo "rm_safe_test_lib.bash: cannot create fixture directory" >&2
 	exit 1
 fi
-trap '"$REAL_RM" -rf "$TEST_DIR"' EXIT
+TEST_CLEANUP_DIR=$TEST_DIR
+trap '"$REAL_RM" -rf "$TEST_CLEANUP_DIR"' EXIT
+# Selected contracts always run through a symlinked fixture root. This covers
+# macOS /tmp spelling on every host without repeating whole suites per lane.
+if [[ ${RM_SAFE_TEST_ALIAS_ROOT:-0} == 1 ]]; then
+	_fixture_physical_root=$(cd -P -- "$TEST_DIR" && pwd -P) || exit 1
+	mkdir "$TEST_DIR/contents" || exit 1
+	ln -s "$_fixture_physical_root/contents" "$TEST_DIR/path-alias" || exit 1
+	TEST_DIR="$TEST_DIR/path-alias"
+fi
 
 HOME_DIR="$TEST_DIR/home"
 XDG_DIR="$TEST_DIR/xdg"
