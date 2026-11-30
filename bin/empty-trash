@@ -497,7 +497,8 @@ fi
 # A staging directory left by an interrupted run holds only entries already logged for deletion.
 for ((r = 0; r < ${#ROOTS[@]}; r++)); do
 	for leftover in "${ROOTS[r]}"/.rm-safe-expiring.*; do
-		is_real_dir "$leftover" && "$real_rm" -rf -- "$leftover"
+		is_real_dir "$leftover" || continue
+		"$real_rm" -rf -- "$leftover" || die "cannot finish pending purge $leftover; existing records and history retained"
 	done
 done
 

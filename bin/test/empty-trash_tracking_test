@@ -107,6 +107,27 @@ else
 fi
 
 ((tests++))
+REAL_RM="$stub_dir/failing-rm"
+run_et --yes --older-than=30
+REAL_RM=$saved_rm
+if [[ $rc -ne 0 && -f $logs/old && -f $logs/old2 &&
+  -f $trash/info/old.trashinfo && -f $trash/info/old2.trashinfo ]]; then
+  echo 'OK an unsuccessful retry preserves metadata for the still-pending purge'
+else
+  printf 'FAIL pending-purge retry (rc=%s): %s\n' "$rc" "$err" >&2; ((fails++))
+fi
+
+((tests++))
+run_et --yes --older-than=30
+if [[ $rc -eq 0 && ! -e $logs/old && ! -e $logs/old2 &&
+  ! -e $trash/info/old.trashinfo && ! -e $trash/info/old2.trashinfo &&
+  -z $(find "$trash" -name '.rm-safe-expiring.*' -print) ]]; then
+  echo 'OK a successful retry clears pending payloads and their tracking together'
+else
+  printf 'FAIL completed-purge retry (rc=%s): %s\n' "$rc" "$err" >&2; ((fails++))
+fi
+
+((tests++))
 fixture ambiguous
 entry old old 2020-01-02T03:04:05
 entry young young 2027-01-14T03:04:05
