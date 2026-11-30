@@ -23,6 +23,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
+        with:
+          use-flakehub: disabled
 
       # Full suite in the dev shell: all available lanes PLUS the shim test.
       # On macos-latest /bin/bash is 3.2, so the bash32 lane runs for real here.

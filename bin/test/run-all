@@ -137,6 +137,7 @@ if [[ -z $WANT_LANE || $WANT_LANE == bash32 ]]; then
 		shim_copy="$WRAP_DIR/bash32-shims"
 		mkdir -p "$shim_copy"
 		cp -R "$REPO_ROOT/bin" "$shim_copy/"
+		cp "$REPO_ROOT/test" "$shim_copy/test" || exit 1
 		for f in "$shim_copy"/bin/*; do
 			[[ -f $f ]] && head -n 1 "$f" | grep -q '^#!.*bash' || continue
 			{ printf '#!%s\n' "$B3"; tail -n +2 "$f"; } >"$f.bash32"

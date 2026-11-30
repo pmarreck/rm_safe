@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+
+# Exercise the real entrypoint without recursively building inside a Nix check.
+# The external Nix adapter records argv so cache hits cannot hide test execution.
+SHIM_TEST_NAME=test-entrypoint-test
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shim_test_lib.bash"
+source "$REPO_ROOT/bin/test/capture.bash"
+out="" err="" rc=""
+entry_root=$(cd -P -- "$REPO_ROOT" && pwd -P) || exit 1
+stub_dir="$test_dir/stubs"
+mkdir -p "$stub_dir" || exit 1
+export ENTRY_NIX_LOG="$test_dir/nix-calls"
+cat > "$stub_dir/nix" <<'STUB'
+#!/bin/sh
+case $1 in
+  eval) printf '%s' test-system ;;
+  path-info) [ "$ENTRY_CACHE_HIT" = 1 ] ;;
+  build) printf '%s\n' "$@" >> "$ENTRY_NIX_LOG" ;;
+  *) exit 90 ;;
+esac
+STUB
+chmod +x "$stub_dir/nix"
+
+for interpreter in "$BASH" "${RM_SAFE_BASH32:-$BASH}"; do
+	for cache_hit in 0 1; do
+		((tests++))
+		: > "$ENTRY_NIX_LOG"
+		capture env ENTRY_CACHE_HIT="$cache_hit" PATH="$stub_dir:$PATH_SAFE" "$interpreter" "$REPO_ROOT/test"
+		expected=$'build\n--no-link\n'"$entry_root#checks.test-system.package"$'\nbuild\n--no-link\n'
+		[[ $cache_hit == 0 ]] || expected+=$'--rebuild\n'
+		expected+="$entry_root#checks.test-system.tests"
+		if [[ $rc -eq 0 && -z $err && $(cat "$ENTRY_NIX_LOG") == "$expected" ]]; then
+			echo "OK test entrypoint executes fresh tests (cache=$cache_hit, shell=$interpreter)"
+		else
+			printf 'FAIL test entrypoint (cache=%s shell=%s rc=%s): %s\n' "$cache_hit" "$interpreter" "$rc" "$err" >&2
+			((fails++))
+		fi
+	done
+done
+
+shim_test_summary

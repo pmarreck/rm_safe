@@ -8,4 +8,4 @@ tests="$root#checks.$system.tests"
 rebuild=()
 if nix path-info "$tests" >/dev/null 2>&1; then rebuild=(--rebuild); fi
 nix build --no-link "$root#checks.$system.package" || exit 1
-exec nix build --no-link "${rebuild[@]}" "$tests"
+exec nix build --no-link ${rebuild[@]+"${rebuild[@]}"} "$tests"
