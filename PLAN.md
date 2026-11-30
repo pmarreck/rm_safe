@@ -4,14 +4,14 @@ Open work in priority order. Completed items retire to docs/PLAN_LOG.md; backgro
 
 ## Active
 
-- [x] Stop the outright-delete Trash zone from bypassing protection: `rm -r` of Trash/files, Trash/info or Trash/rm-safe-log permanently deleted the whole Trash or the undo log with no prompt and exit 0, in both implementations (found 2026-11-29; regression from the Trash-zone change). (done 2026-11-29 21:31 EST; commit 95833ed)
 - [x] Exit non-zero when a protected path is refused (the LuaJIT implementation exited 0) and stop rm-safe.bash aborting on `REPLY: unbound variable` when no tty can answer a prompt (inbox 2026-10-13; abort found 2026-11-29). (done 2026-11-29 21:31 EST; commit 95833ed)
 - [x] Accept the GNU rm long options callers pass (`--one-file-system`, `--preserve-root[=all]`) without weakening them, and name an unrecognized long option correctly instead of `--` (inbox 2026-10-13). Also: "/" is refused even with -f, and --no-preserve-root is refused. (done 2026-11-29 21:42 EST; commit d86f56d)
 
 - [x] Make Mechatron Prime CI build rm_safe: every push failed at stage target-manifest because `.mechatron-prime/targets` was missing; add the manifest and the canonical badge, push, and confirm PASSING (inbox 2026-11-29). Run for 9c7476a: success on all three targets; badge PASSING. (done 2026-11-29 21:55 EST; commit 9c7476a)
 
 - [x] Protected paths and immutable files are refused even with -f; -f no longer moves them to the Trash (Peter 2026-11-29, from a side agent's finding). Both implementations. (done 2026-11-29 22:17 EST)
-- [ ] Add an `unlink` shadow that follows the same rules as rm (Peter 2026-11-29): one non-directory operand, routed through the rm shim; packaged, documented, tested.
+- [x] Add an `unlink` shadow that follows the same rules as rm (Peter 2026-11-29): one non-directory operand, routed through the rm shim; packaged, documented, tested. (done 2026-11-29 22:23 EST)
+- [ ] Add a cross-platform (macOS, Linux) empty-trash command so agents never rm the Trash (Peter 2026-11-29, via the orchestrator): home and volume Trashes, logged targets, --dry-run, optional --older-than, no symlink following, fixture-only tests; docs say agents ask Peter before running it.
 
 ## Decisions for Peter
 

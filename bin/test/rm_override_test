@@ -207,14 +207,22 @@ if [[ -n ${RM_SAFE_TEST_SHIM_BASH:-} ]]; then
 	printf 'printf "%%s\\n" "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" >>%q\n' "$test_dir/shim-versions" >"$probe_env"
 	# An older bash reports syntax it lacks ("line N: ... bad substitution") and carries on,
 	# so a shim's stderr must hold no bash diagnostics either.
-	shim_versions="" shim_diagnostics=""
-	for shim in "$RM_SHIM" "$RMDIR_SHIM" "$FIND_SHIM" "$TRUNCATE_SHIM" "$DD_SHIM"; do
+	# Every shim is found by its "# NAME override shim:" header, so a new one cannot be left out;
+	# each known shim must still be found, so a lost header fails too.
+	shim_versions="" shim_diagnostics="" want_versions="" shim_names=" "
+	for shim in "$REPO_ROOT"/bin/*; do
+		[[ -f $shim ]] && head -c 1024 "$shim" | grep -q "^# ${shim##*/} override shim:" || continue
+		shim_names+="${shim##*/} "
 		: >"$test_dir/shim-versions"
 		BASH_ENV="$probe_env" PATH="$PATH_SAFE" "$shim" --help </dev/null >/dev/null 2>"$test_dir/shim-help-err"
 		shim_versions+="${shim##*/}=$(head -n 1 "$test_dir/shim-versions") "
+		want_versions+="${shim##*/}=$want_bash "
 		shim_diagnostics+=$(grep -E ': line [0-9]+: ' "$test_dir/shim-help-err")
 	done
-	if [[ $shim_versions == "rm=$want_bash rmdir=$want_bash find=$want_bash truncate=$want_bash dd=$want_bash " && -z $shim_diagnostics ]]; then
+	for known in rm rmdir find truncate dd unlink; do
+		[[ $shim_names == *" $known "* ]] || shim_diagnostics+=" (no '# $known override shim:' header)"
+	done
+	if [[ $shim_versions == "$want_versions" && -z $shim_diagnostics ]]; then
 		echo "✓ every shim runs under bash $want_bash"
 	else
 		echo "✗ shims did not all run cleanly under bash $want_bash: $shim_versions $shim_diagnostics" >&2

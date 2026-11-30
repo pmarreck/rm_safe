@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+
+# Test the unlink shadow: like unlink(1) it takes exactly one non-directory operand, and it
+# removes it by the rm shim's rules (owner decision 2026-11-29): to the Trash, or outright inside
+# a temp directory, with rm's stderr report, OBLITERATE=1 and failing closed.
+
+SHIM_TEST_NAME=unlink-shim-test
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shim_test_lib.bash"
+
+unlink_home="$test_dir/unlink-home"
+unlink_xdg="$test_dir/unlink-xdg"
+unlink_work="$test_dir/unlink-work"
+mkdir -p "$unlink_home" "$unlink_xdg" "$unlink_work"
+if [[ $(uname) == Darwin ]]; then unlink_trash="$unlink_home/.Trash/files"; else unlink_trash="$unlink_xdg/Trash/files"; fi
+run_unlink() { # [shim] args...: sets u_rc, u_err
+	local shim=$UNLINK_SHIM
+	[[ ${1:-} == --shim ]] && { shim=$2; shift 2; }
+	HOME="$unlink_home" XDG_DATA_HOME="$unlink_xdg" RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" RM_SAFE_QUIET=1 \
+		PATH="$PATH_SAFE" "$shim" "$@" >"$test_dir/unlink-out" 2>"$test_dir/unlink-err"
+	u_rc=$?
+	u_err=$(cat "$test_dir/unlink-err")
+}
+
+# A file goes to the Trash through the rm shim, which reports it.
+((tests++))
+printf 'one\n' >"$unlink_work/one.txt"
+run_unlink "$unlink_work/one.txt"
+if [[ $u_rc -eq 0 && ! -e $unlink_work/one.txt && -f $unlink_trash/one.txt && $u_err == *"moved to the Trash instead of deleting: $unlink_work/one.txt."* ]]; then
+	echo "✓ unlink moves a file to the Trash and reports it"
+else
+	echo "✗ unlink file (rc=$u_rc): $u_err" >&2
+	((fails++))
+fi
+
+# Inside a temp directory it deletes outright, as rm does, and says so.
+((tests++))
+printf 'temp\n' >"$test_dir/temp-zone/scratch.txt"
+run_unlink "$test_dir/temp-zone/scratch.txt"
+if [[ $u_rc -eq 0 && ! -e $test_dir/temp-zone/scratch.txt && $u_err == *"deleted permanently (inside a temp directory): $test_dir/temp-zone/scratch.txt."* ]]; then
+	echo "✓ unlink deletes a temp file outright and reports it"
+else
+	echo "✗ unlink temp file (rc=$u_rc): $u_err" >&2
+	((fails++))
+fi
+
+# A symlink is removed, never its target; "--" lets an operand start with "-".
+((tests++))
+mkdir -p "$unlink_work/target-dir"
+printf 'kept\n' >"$unlink_work/target-dir/kept"
+ln -s "$unlink_work/target-dir" "$unlink_work/link"
+printf 'dash\n' >"$unlink_work/-dash"
+run_unlink "$unlink_work/link"; link_rc=$u_rc
+(cd "$unlink_work" && run_unlink -- -dash); dash_rc=$u_rc
+if [[ $link_rc -eq 0 && ! -L $unlink_work/link && -f $unlink_work/target-dir/kept && $dash_rc -eq 0 && ! -e $unlink_work/-dash ]]; then
+	echo "✓ unlink removes a symlink, not its target, and accepts -- before an operand"
+else
+	echo "✗ unlink symlink/-- (link rc=$link_rc, dash rc=$dash_rc)" >&2
+	((fails++))
+fi
+
+# Like unlink(1): a directory, no operand, two operands or any option is refused, touching nothing.
+((tests++))
+unlink_refusals=""
+mkdir -p "$unlink_work/a-dir"
+printf 'a\n' >"$unlink_work/a.txt"
+printf 'b\n' >"$unlink_work/b.txt"
+refuse() { # pattern args...
+	local want=$1
+	shift
+	run_unlink "$@"
+	# shellcheck disable=SC2053 # want is a pattern.
+	[[ $u_rc -ne 0 && $u_err == $want ]] || unlink_refusals+=" [$*: rc=$u_rc $u_err]"
+}
+refuse "*cannot unlink '$unlink_work/a-dir': Is a directory*" "$unlink_work/a-dir"
+refuse '*missing operand*'
+refuse "*extra operand '$unlink_work/b.txt'*" "$unlink_work/a.txt" "$unlink_work/b.txt"
+refuse "*unsupported option '-f'*" -f "$unlink_work/a.txt"
+refuse "*unsupported option '-r'*" -r "$unlink_work/a-dir"
+if [[ -z $unlink_refusals && -d $unlink_work/a-dir && -f $unlink_work/a.txt && -f $unlink_work/b.txt ]]; then
+	echo "✓ unlink refuses a directory, missing or extra operands, and options"
+else
+	echo "✗ unlink refusals:$unlink_refusals" >&2
+	((fails++))
+fi
+
+# OBLITERATE=1 goes to the system rm through the rm shim, exactly as for rm.
+((tests++))
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" > "%s/obliterate-calls"\n' "$test_dir" >"$test_dir/fake-system-rm"
+chmod +x "$test_dir/fake-system-rm"
+printf 'doomed\n' >"$unlink_work/doomed.txt"
+OBLITERATE=1 REAL_RM="$test_dir/fake-system-rm" run_unlink "$unlink_work/doomed.txt"
+if [[ $u_rc -eq 0 && $(cat "$test_dir/obliterate-calls" 2>/dev/null) == "-- $unlink_work/doomed.txt" && $u_err == *"OBLITERATE=1 is set"* ]]; then
+	echo "✓ OBLITERATE=1 unlink uses the system rm through the rm shim"
+else
+	echo "✗ OBLITERATE=1 unlink (rc=$u_rc, calls: $(cat "$test_dir/obliterate-calls" 2>/dev/null)): $u_err" >&2
+	((fails++))
+fi
+
+# Without the rm shim beside it (a partial install), unlink refuses rather than delete.
+((tests++))
+mkdir -p "$test_dir/unlink-alone"
+cp "$UNLINK_SHIM" "$test_dir/unlink-alone/unlink"
+printf '#!/bin/sh\nexit 0\n' >"$test_dir/unlink-alone/rm" # an rm that is not the shim
+chmod +x "$test_dir/unlink-alone/unlink" "$test_dir/unlink-alone/rm"
+printf 'stays\n' >"$unlink_work/stays.txt"
+run_unlink --shim "$test_dir/unlink-alone/unlink" "$unlink_work/stays.txt"
+if [[ $u_rc -ne 0 && -f $unlink_work/stays.txt && $u_err == *"refusing to permanently delete"* ]]; then
+	echo "✓ unlink without the rm shim beside it refuses"
+else
+	echo "✗ partial unlink install (rc=$u_rc): $u_err" >&2
+	((fails++))
+fi
+
+shim_test_summary

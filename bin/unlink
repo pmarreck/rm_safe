@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+
+# unlink override shim: removes one file by the rm shim's rules (owner decision 2026-11-29):
+# to the Trash, or outright inside a temp directory or the Trash, with protected paths refused,
+# rm's stderr report and OBLITERATE=1. Like unlink(1), it takes exactly one operand and never
+# a directory. It runs the rm shim installed beside it and refuses without one.
+
+set -u
+
+SELF_PATH=${BASH_SOURCE[0]:-$0}
+HERE=$(cd "$(dirname "$SELF_PATH")" 2>/dev/null && pwd || echo "")
+
+show_help() {
+	cat <<'EOF'
+Usage: unlink [--] FILE
+
+Removes FILE through the rm shim, so it follows rm's rules: moved to the Trash,
+or deleted outright inside a temp directory or the Trash, with protected paths
+refused. Like unlink(1), it takes exactly one operand and refuses a directory.
+EOF
+}
+
+operands=()
+while [[ $# -gt 0 ]]; do
+	case $1 in
+		--) shift; operands+=("$@"); break ;;
+		-h|--help) show_help; exit 0 ;;
+		-?*)
+			echo "unlink override: unsupported option '$1'" >&2
+			exit 1
+			;;
+		*) operands+=("$1") ;;
+	esac
+	shift
+done
+
+if [[ ${#operands[@]} -eq 0 ]]; then
+	echo "unlink override: missing operand" >&2
+	exit 1
+fi
+if [[ ${#operands[@]} -gt 1 ]]; then
+	echo "unlink override: extra operand '${operands[1]}'" >&2
+	exit 1
+fi
+file=${operands[0]}
+if [[ -d $file && ! -L $file ]]; then
+	echo "unlink override: cannot unlink '$file': Is a directory" >&2
+	exit 1
+fi
+
+# The rm shim beside this one, recognized by its header as the agent hooks do; anything else
+# might be a system rm, so a partial install refuses instead.
+is_rm_shim() {
+	local line n=0
+	[[ -f $1 && -x $1 ]] || return 1
+	while IFS= read -r line && ((n++ < 20)); do
+		[[ $line == '# rm override shim:'* ]] && return 0
+	done <"$1"
+	return 1
+}
+
+rm_shim=$HERE/rm
+if ! is_rm_shim "$rm_shim"; then
+	echo "unlink override: the rm shim is not installed beside this one ($rm_shim); refusing to permanently delete" >&2
+	exit 1
+fi
+exec "$rm_shim" -- "$file"

@@ -12,6 +12,7 @@ RMDIR_SHIM="$REPO_ROOT/bin/rmdir"
 FIND_SHIM="$REPO_ROOT/bin/find"
 TRUNCATE_SHIM="$REPO_ROOT/bin/truncate"
 DD_SHIM="$REPO_ROOT/bin/dd"
+UNLINK_SHIM="$REPO_ROOT/bin/unlink"
 SELF="$RM_SHIM"
 
 # Fixtures are deleted with the system rm, never a shim that would trash them.

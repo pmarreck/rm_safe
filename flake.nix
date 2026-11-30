@@ -80,6 +80,13 @@
             installCheckPhase = ''
               test "$(head -c 2 $out/bin/rm)" = '#!'
               head -c 1024 $out/bin/rm | grep -q '^# rm override shim:'
+              # The wrapped unlink must find the packaged rm shim beside it and trash a file.
+              export HOME=$TMPDIR/check-home XDG_DATA_HOME=$TMPDIR/check-xdg RM_SAFE_TEMP_DIRS=/nonexistent
+              mkdir -p $HOME $XDG_DATA_HOME
+              echo smoke > $TMPDIR/unlink-smoke
+              $out/bin/unlink $TMPDIR/unlink-smoke
+              test ! -e $TMPDIR/unlink-smoke
+              test -e $XDG_DATA_HOME/Trash/files/unlink-smoke || test -e $HOME/.Trash/files/unlink-smoke
             '';
             installPhase = ''
               mkdir -p $out/bin
@@ -90,6 +97,7 @@
               cp bin/find $out/bin/find
               cp bin/truncate $out/bin/truncate
               cp bin/dd $out/bin/dd
+              cp bin/unlink $out/bin/unlink
               makeWrapper ${pkgs.luajit}/bin/luajit $out/bin/rm-safe \
                 --add-flags $out/bin/rm-safe-luajit \
                 --prefix PATH : ${lib.makeBinPath runtimeDeps}
@@ -114,6 +122,9 @@
               wrapProgram $out/bin/dd \
                 --set REAL_DD ${pkgs.coreutils}/bin/dd \
                 --prefix PATH : ${pkgs.luajit}/bin:$out/bin:${lib.makeBinPath (runtimeDeps ++ [ pkgs.bashInteractive ])}
+              # unlink runs the rm shim beside it ($out/bin/rm, the wrapper above).
+              wrapProgram $out/bin/unlink \
+                --prefix PATH : ${lib.makeBinPath (runtimeDeps ++ [ pkgs.bashInteractive ])}
             '';
           };
           rm-safe-bash = pkgs.stdenv.mkDerivation {

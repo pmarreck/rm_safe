@@ -4,13 +4,14 @@ rm-safe
 [![CI](https://github.com/pmarreck/rm_safe/actions/workflows/ci.yml/badge.svg?branch=yolo)](https://github.com/pmarreck/rm_safe/actions/workflows/ci.yml)
 [![Mechatron Prime CI](https://img.shields.io/endpoint?url=https%3A%2F%2Fthelio-nixos.tail66c90.ts.net%2Fbadges%2Frm_safe.json&style=for-the-badge)](https://thelio-nixos.tail66c90.ts.net/mechatron-prime/)
 
-Safe `rm`, `rmdir`, `find -delete`, `truncate`, and `dd` shadows that prevent
+Safe `rm`, `rmdir`, `unlink`, `find -delete`, `truncate`, and `dd` shadows that prevent
 or interpose on irreversible command-line data loss. Includes small shims and
 guidance for macOS, common Linux sudoers setups, and NixOS.
 
 Features
 - Moves files/directories to OS trash (XDG trash on Linux, Finder Trash on macOS).
 - Moves verified-empty directories invoked through `rmdir` to Trash too.
+- `unlink FILE` follows the same rules as `rm` (it runs the `rm` shim installed beside it), while keeping unlink(1)'s limits: exactly one operand, never a directory, no options.
 - Deletes outright, without logging, anything strictly inside the system temp directory (`$TMPDIR`, `/tmp`, and on macOS `DARWIN_USER_TEMP_DIR`; `RM_SAFE_TEMP_DIRS`, colon-separated, replaces that list) or already in the Trash (its entries and their records, not the Trash's own `files/`, `info/` and log directories). Temporary files are disposable, and removing a Trash entry means it; its `.trashinfo` record goes with it. Directories still need `-r`, a symlink is removed without its target, and the check uses the real parent directory, so `..` and symlinked parents cannot move a path into or out of a zone.
 - Converts a restricted terminal `find -delete` expression into safe Trash moves.
 - Requires explicit confirmation before `truncate` shrinks an existing file.
@@ -31,14 +32,15 @@ git clone https://github.com/pmarreck/rm-safe.git rm-safe
 # put the shim + universal bash implementation on your PATH
 ln -s "$PWD/rm-safe/bin/rm"           ~/.local/bin/rm
 ln -s "$PWD/rm-safe/bin/rmdir"        ~/.local/bin/rmdir
+ln -s "$PWD/rm-safe/bin/unlink"       ~/.local/bin/unlink
 ln -s "$PWD/rm-safe/bin/find"         ~/.local/bin/find
 ln -s "$PWD/rm-safe/bin/truncate"     ~/.local/bin/truncate
 ln -s "$PWD/rm-safe/bin/dd"           ~/.local/bin/dd
 ln -s "$PWD/rm-safe/bin/rm-safe.bash" ~/.local/bin/rm-safe.bash
 ```
 
-That's the whole install. `rm` moves files to Trash, and `rmdir` moves empty
-directories to Trash. Ordinary `find` searches pass through unchanged; the
+That's the whole install. `rm` and `unlink` move files to Trash, and `rmdir`
+moves empty directories to Trash. Ordinary `find` searches pass through unchanged; the
 accepted `find -delete` form moves matches to Trash. All work on the bash that
 ships with macOS (3.2) and on Linux.
 
@@ -97,6 +99,7 @@ Files
 - `bin/rm-safe` — faster LuaJIT implementation; used automatically when any luajit is available (no Lua rocks required).
 - `bin/rm` — wrapper shim: dispatches `RM_SAFE_BIN` override → luajit → bash fallback; if neither safe implementation is available, it refuses the operation rather than call system rm. It reports on stderr what actually happened, one line per outcome, naming at most three operands and then "and N more": what it moved to the Trash (`rm override: moved to the Trash instead of deleting: …`), so a script that expected deletion finds out, and what it deleted outright (`rm override: deleted permanently (inside a temp directory): …` or `(already in the Trash): …`). Errors keep their usual messages, `-f` on a missing file prints nothing, and calling `rm-safe` directly prints no report. `OBLITERATE=1 rm ARGS…` passes the arguments to the system rm (`REAL_RM`, else `/run/current-system/sw/bin/rm` on NixOS, else `/bin/rm`) and refuses when that rm is missing or is the shim itself. GNU rm ignores the variable, so the same command still deletes where a Nix shell puts it first. Set it per command; exporting it disables the Trash for every later rm, including inside scripts started under it. Each honored call prints a one-line warning on stderr naming the system rm, so a leftover setting shows up on its first deletion.
 - `bin/rmdir` — wrapper shim: verifies directories are empty, then dispatches to `rm-safe -r`; it refuses a system-rmdir fallback so a partial install cannot delete permanently.
+- `bin/unlink` — wrapper shim: checks unlink(1)'s limits (one operand, not a directory, no options), then runs the `rm` shim installed beside it, which it recognizes by its header; without that shim it refuses rather than delete permanently.
 - `bin/find` — wrapper shim: passes ordinary searches to real find; rewrites the accepted terminal `-delete` form into NUL-delimited safe Trash moves and reports any failed deletion.
 - `bin/truncate` — wrapper shim: forecasts shrinking existing regular files and requires `--confirm`; it then delegates unchanged to real `truncate` with that private switch removed.
 - `bin/dd` — wrapper shim: forecasts writes to an existing `of=` target and requires `--confirm`; it then delegates unchanged to real `dd` with that private switch removed.
@@ -104,7 +107,7 @@ Files
 - `bin/test/rm-safe_zones_test` — outright deletion (temp directories, entries already in a Trash) and the stderr notice.
 - `bin/test/rm-safe_cli_test` — argument handling and exit status: refusals exit non-zero, terminal declines, GNU long options.
 - `bin/test/rm-safe_atomicity_test` — concurrent, occupied-name and cross-device Trash placement/restore.
-- `bin/test/rm_override_test` — rm shim tests; `find_shim_test` and `resize_shim_test` cover the rmdir/find and truncate/dd shadows.
+- `bin/test/rm_override_test` — rm shim tests; `find_shim_test`, `resize_shim_test` and `unlink_shim_test` cover the rmdir/find, truncate/dd and unlink shadows.
 - `bin/test/impl-suites` and `bin/test/shim-suites` run every suite that sources `rm_safe_test_lib.bash` or `shim_test_lib.bash`.
 - `bin/test/fs_shim_test` — proves `bin/rm-safe` needs no LuaFileSystem, and diffs its FFI filesystem shim against real lfs.
 - `bin/test/run-all` — runs the full test suite across luajit / bash-4+ / bash-3.2 lanes.
@@ -115,12 +118,12 @@ Why sudo setup differs by OS:
 - Most Linux distros set `secure_path` in sudoers, which **replaces** the user `PATH` with a fixed, root-owned path for safety. That means user-level shims are ignored unless you place a root-owned shim in the secure path.
 
 macOS (defaults keep user PATH under sudo)
-- Symlink or copy `bin/rm`, `bin/rmdir`, `bin/find`, `bin/truncate`, and `bin/dd` into `~/bin` (or any user directory already ahead of `/bin` on PATH).
-- `sudo rm …`, `sudo rmdir …`, `sudo find … -delete`, `sudo truncate …`, and `sudo dd …` will hit the shims because PATH is preserved by default.
+- Symlink or copy `bin/rm`, `bin/rmdir`, `bin/unlink`, `bin/find`, `bin/truncate`, and `bin/dd` into `~/bin` (or any user directory already ahead of `/bin` on PATH). Keep `unlink` in the same directory as `rm`.
+- `sudo rm …`, `sudo rmdir …`, `sudo unlink …`, `sudo find … -delete`, `sudo truncate …`, and `sudo dd …` will hit the shims because PATH is preserved by default.
 
 Linux with sudo `secure_path`
 - Create a root-owned override dir, e.g. `/usr/bin/overrides` (0755, root:root).
-- Install the shims there as `rm`, `rmdir`, `find`, `truncate`, and `dd`, and ensure `rm-safe` is reachable (the same dir is simplest).
+- Install the shims there as `rm`, `rmdir`, `unlink`, `find`, `truncate`, and `dd`, and ensure `rm-safe` is reachable (the same dir is simplest).
 - In sudoers (via `visudo`), prepend the override dir:
   ```
   Defaults secure_path="/usr/bin/overrides:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -128,7 +131,7 @@ Linux with sudo `secure_path`
 - Avoid adding broad dirs like `/usr/local/bin` just to get the shim; overrides keeps blast-radius small.
 
 NixOS (declarative)
-- Build/install `rm-safe` and the `rm`/`rmdir`/`find`/`truncate`/`dd` shims into a root-owned path on PATH, e.g. `/run/wrappers/bin`.
+- Build/install `rm-safe` and the `rm`/`rmdir`/`unlink`/`find`/`truncate`/`dd` shims into a root-owned path on PATH, e.g. `/run/wrappers/bin`.
 - Example snippet:
   ```
   # configuration.nix
