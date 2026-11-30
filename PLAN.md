@@ -4,19 +4,19 @@ Open work in priority order. Completed items retire to docs/PLAN_LOG.md; backgro
 
 ## Active
 
-- [x] With RM_SAFE_NOTICE=1 (set by bin/rm), report outright deletions (inside the temp directory, already in the Trash) on stderr in both implementations, alongside the Trash-move line; direct rm-safe calls stay quiet (inbox 2026-11-29, Peter). (done 2026-11-29 21:23 EST; commit cacde61)
-- [x] Guard bin/rm's `# rm override shim:` header (first KiB) with a test; the dotfiles agent hook identifies the shim by it (inbox 2026-11-29). (done 2026-11-29 21:23 EST; commit cacde61)
-- [x] Split rm-safe_test (564 code lines) so each suite stays under 500; the outright-deletion and notice tests became rm-safe_zones_test. (done 2026-11-29 21:23 EST; commit ef0257b)
 - [x] Stop the outright-delete Trash zone from bypassing protection: `rm -r` of Trash/files, Trash/info or Trash/rm-safe-log permanently deleted the whole Trash or the undo log with no prompt and exit 0, in both implementations (found 2026-11-29; regression from the Trash-zone change). (done 2026-11-29 21:31 EST; commit 95833ed)
 - [x] Exit non-zero when a protected path is refused (the LuaJIT implementation exited 0) and stop rm-safe.bash aborting on `REPLY: unbound variable` when no tty can answer a prompt (inbox 2026-10-13; abort found 2026-11-29). (done 2026-11-29 21:31 EST; commit 95833ed)
 - [x] Accept the GNU rm long options callers pass (`--one-file-system`, `--preserve-root[=all]`) without weakening them, and name an unrecognized long option correctly instead of `--` (inbox 2026-10-13). Also: "/" is refused even with -f, and --no-preserve-root is refused. (done 2026-11-29 21:42 EST; commit d86f56d)
 
 - [x] Make Mechatron Prime CI build rm_safe: every push failed at stage target-manifest because `.mechatron-prime/targets` was missing; add the manifest and the canonical badge, push, and confirm PASSING (inbox 2026-11-29). Run for 9c7476a: success on all three targets; badge PASSING. (done 2026-11-29 21:55 EST; commit 9c7476a)
 
+- [x] Protected paths and immutable files are refused even with -f; -f no longer moves them to the Trash (Peter 2026-11-29, from a side agent's finding). Both implementations. (done 2026-11-29 22:17 EST)
+- [ ] Add an `unlink` shadow that follows the same rules as rm (Peter 2026-11-29): one non-directory operand, routed through the rm shim; packaged, documented, tested.
+
 ## Decisions for Peter
 
-- [ ] Decide whether `unlink` should join the safe-trash surface.
-- [ ] Decide how to bring bin/rm-safe (1630 code lines) and bin/rm-safe.bash (1521) under the 500-line limit while each stays one installable executable the rm shim can exec (e.g. a build step that bundles modules), or record the single-file bypass with its reason.
+- [x] Should `unlink` join the safe-trash surface? Answer: yes; it follows the same rules as rm (Peter, 2026-11-29). (done 2026-11-29 22:12 EST)
+- [x] How should bin/rm-safe (1630 code lines) and bin/rm-safe.bash (1521) meet the 500-line limit? Answer: for now, a single-file exception (Peter, 2026-11-29): each stays one installable executable the rm shim can exec or copy; commits that touch them set the line-limit bypass. (done 2026-11-29 22:12 EST)
 
 ## Follow-ups
 

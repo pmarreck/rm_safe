@@ -246,8 +246,8 @@ fi
 
 # The Trash's own directories are protected, not Trash entries: deleting Trash/files, Trash/info
 # or the rm-safe log directory outright would empty the whole Trash or erase the undo log. With
-# no terminal to confirm, each is refused with a non-zero exit, and even -f (which forces a
-# protected path into the Trash) never deletes the entries they hold.
+# no terminal to confirm, each is refused with a non-zero exit, and -f (which never overrides
+# protection; rm-safe_cli_test checks the refusal) never deletes the entries they hold.
 reset_trash
 ((tests++))
 printf 'structure-payload\n' > "$WORK_DIR/structure.txt"

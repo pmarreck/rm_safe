@@ -40,6 +40,40 @@ else
 	fi
 fi
 
+# -f never overrides protection (owner decision 2026-11-29): a protected path and an immutable
+# file are refused with a non-zero exit even with -f, and nothing moves; -f only stops prompts.
+# Trash/info and the log directory are protected, and before this rule -f moved them into
+# Trash/files. A stub lsattr reporting the immutable flag stands in for chattr +i, which
+# needs root.
+reset_trash
+((tests++))
+force_fails=""
+printf 'logged\n' > "$WORK_DIR/force-logged"
+run_cmd "$WORK_DIR/force-logged"
+for target in "$TRASH_INFO" "$LOG_DIR"; do
+	run_cmd -rf "$target"
+	if [[ $RM_RC -eq 0 || $RM_ERR != *"'$target' is protected"* || ! -d $target || -e $TRASH_FILES/${target##*/} ]]; then
+		force_fails+=" [-rf $target: rc=$RM_RC $RM_ERR]"
+	fi
+done
+immutable_bin="$TEST_DIR/immutable-bin"
+mkdir -p "$immutable_bin"
+printf '#!/bin/sh\nfor last; do :; done\nprintf "%%s %%s\\n" "----i---------e-------" "$last"\n' > "$immutable_bin/lsattr"
+chmod +x "$immutable_bin/lsattr"
+printf 'pinned\n' > "$WORK_DIR/immutable.txt"
+for flags in -f ""; do
+	run_cmd_with_path "$immutable_bin:$PATH_BASE" ${flags:+"$flags"} "$WORK_DIR/immutable.txt"
+	if [[ $RM_RC -eq 0 || $RM_ERR != *immutable* || ! -e $WORK_DIR/immutable.txt ]]; then
+		force_fails+=" [immutable ${flags:-without -f}: rc=$RM_RC $RM_ERR]"
+	fi
+done
+if [[ -z $force_fails ]]; then
+	echo "OK -f refuses protected paths and immutable files instead of moving them"
+else
+	printf 'FAIL -f overrode protection:%s\n' "$force_fails" >&2
+	((fails++))
+fi
+
 # GNU rm long options that callers such as build scripts pass are accepted: the four argument
 # vectors from the 2026-10-13 report, plus plain --preserve-root and a different order. Options
 # rm-safe cannot honor are refused by name and touch nothing. Each row names the exit status,

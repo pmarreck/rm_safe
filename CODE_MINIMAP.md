@@ -5,9 +5,10 @@
 - docs/PLAN_LOG.md: Completed PLAN items, retired verbatim, append-only.
 - docs/plan_context/: Background and design notes for plan items (lfs-ffi-shim.md: why the FFI shim avoids `struct stat`).
 - LICENSE: MIT license text.
-- bin/rm-safe: Main LuaJIT rm-safe implementation.
+- bin/rm-safe: Main LuaJIT rm-safe implementation. Intentionally one file, as is bin/rm-safe.bash (owner decision 2026-11-29): each must stay a single executable the rm shim can exec and an installer can copy, so commits that touch either set the 500-line-limit bypass.
 	- fs shim (RM_SAFE_FS_SHIM_BEGIN/END markers): FFI filesystem primitives (exists/lexists/is_link/is_dir/is_dir_nolink/mkdir/currentdir/dir) replacing luafilesystem, so any bare luajit can run it. Uses access(2)/readlink(2) rather than `struct stat` to avoid per-platform stat layouts; `dirent` is the only per-OS struct. bin/test/fs_shim_test extracts this block verbatim and diffs it against real lfs.
-	- CLI parser: supports rm-safe flags/options (`-f/-i/-r/-v`, `--undo`, `--undo-picker`, `--help`, `--about`, `--test`).
+	- CLI parser: supports rm-safe flags/options (`-f/-i/-r/-v`, GNU `--one-file-system`/`--preserve-root[=all]`, `--undo`, `--undo-picker`, `--log[=N]`, `--help`, `--about`, `--test`).
+	- delete_zone/delete_outright/mount_check: outright deletion inside temp directories and Trash entries (never a Trash's own files/, info/ or log directory), and the mount-table checks for the GNU options.
 	- init/get_trash_base/detect_capabilities: resolves trash paths, initializes dirs/log, and detects optional helpers (`gum`, `fzf`, `gio`, `trash-put`, `lsattr`).
 	- trash_item: moves files/directories to trash with protection checks, optional picker utilities, and action logging.
 	- place_in_trash/reserve_trashinfo/rename_noreplace/stage_into_trash_fs: TOCTTOU-free placement -- O_EXCL .trashinfo name reservation, atomic no-replace rename (renameat2/renamex_np, linkat or mkdir fallbacks), private staging dir for cross-device moves. Mirrored in rm-safe.bash as place_in_trash_into/_reserve_trashinfo/_mv_noreplace (gnu: mv -n -T; posix: ln/ln -s/dir mv).
@@ -15,7 +16,7 @@
 	- undo_with_offset/undo_picker/restore_trash_entry: restores `TRASH_MANUAL` entries from log history.
 	- resolve_path/is_protected/is_immutable/url_encode_path: path safety, immutability checks, and XDG trash metadata generation.
 	- run_tests: integrated runner that executes external test suites.
-- bin/rm-safe.bash: Preserved Bash baseline implementation for comparison benchmarks and rollback safety.
+- bin/rm-safe.bash: Universal Bash implementation (bash 3.2+), used when luajit is absent; behaves identically to bin/rm-safe. One file by owner decision (see bin/rm-safe).
 - bin/rm: Shim that routes rm -> rm-safe and refuses to call system rm when no safe implementation is available. Sets RM_SAFE_NOTICE=1 so rm-safe reports Trash moves and outright deletions on stderr. Its `# rm override shim:` header (first KiB) is how agent hooks recognize it; rm_override_test guards it.
 - bin/rmdir: Shim that resolves an explicit, g-prefixed, or standard system find binary, verifies every operand is an empty real directory, then routes it to rm-safe with -r; refuses unsupported rmdir-only options and any system-rmdir fallback.
 - bin/find: Shim that resolves an explicit, g-prefixed, or standard system find binary, refuses re-entry through another shadow, and transforms one terminal implicit-AND -delete expression into depth-first NUL-delimited paths consumed by the rm/rmdir shadows; reports any failed safe deletion.

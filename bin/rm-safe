@@ -1638,26 +1638,28 @@ local function trash_item(item)
 	local abs_path = resolve_path(item)
 	verbose("Processing: " .. item .. " -> " .. abs_path)
 
-	if not opts.force and is_immutable(abs_path) then
+	-- -f never overrides protection (owner decision 2026-11-29): it only stops prompts.
+	if is_immutable(abs_path) then
 		stderr_write("rm-safe: Error: Cannot remove '" .. item .. "': Item is immutable\n")
 		log_action("FAIL_IMMUTABLE", abs_path)
 		return false
 	end
 
+	-- A protected path moves only when confirmed at a terminal; -f never overrides protection
+	-- (owner decision 2026-11-29). A refusal is a failure, as when GNU rm refuses an operand: the
+	-- caller must be able to tell the path was not removed. (Declining an -i question is not.)
 	if is_protected(abs_path) then
-		if not opts.force then
-			stderr_write("rm-safe: WARNING: '" .. item .. "' is protected\n")
-			-- A refusal is a failure, as when GNU rm refuses an operand: the caller must be able
-			-- to tell the path was not removed. (Declining an -i question below is not.)
-			if not prompt_yes_no("rm-safe: Move to trash anyway? (y/n): ") then
-				log_action("SKIP_PROTECTED", abs_path)
-				return false
-			end
-			log_action("CONFIRM_PROTECTED", abs_path)
-		else
-			verbose("Forcing removal of protected item: " .. item)
-			log_action("FORCE_PROTECTED", abs_path)
+		if opts.force then
+			stderr_write("rm-safe: '" .. item .. "' is protected; not removed (-f does not override protection)\n")
+			log_action("SKIP_PROTECTED", abs_path)
+			return false
 		end
+		stderr_write("rm-safe: WARNING: '" .. item .. "' is protected\n")
+		if not prompt_yes_no("rm-safe: Move to trash anyway? (y/n): ") then
+			log_action("SKIP_PROTECTED", abs_path)
+			return false
+		end
+		log_action("CONFIRM_PROTECTED", abs_path)
 	end
 
 	if opts.interactive and not opts.force then
@@ -1708,7 +1710,7 @@ Usage:
   rm-safe --log[=N]
 
 Options:
-  -f, --force        Override protection prompts
+  -f, --force        Ignore missing operands and never prompt; protected paths and immutable files are still refused
   -i, --interactive  Prompt before every removal
   -r, --recursive    Remove directories recursively (atomic operation)
   -v, --verbose      Explain what is being done
