@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+
+# A failed or empty allocation must stop before paths can become /home or /bin.
+SHIM_TEST_NAME=setup-isolation-test
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shim_test_lib.bash"
+source "$REPO_ROOT/bin/test/capture.bash"
+out="" err="" rc=""
+mkdir -p "$test_dir/stubs" || exit 1
+printf '#!/bin/sh\nexit "${ALLOC_STATUS:-1}"\n' > "$test_dir/stubs/mktemp"
+chmod +x "$test_dir/stubs/mktemp"
+
+for allocation_status in 0 1; do
+	for adapter in rm_safe_test_lib.bash shim_test_lib.bash run-all fs_shim_test; do
+		((tests++))
+		if [[ $adapter == *.bash ]]; then
+			capture env ALLOC_STATUS="$allocation_status" PATH="$test_dir/stubs:$PATH_SAFE" \
+				bash -c 'source "$1"; printf "setup-continued\n"' _ "$REPO_ROOT/bin/test/$adapter"
+		else
+			capture env ALLOC_STATUS="$allocation_status" PATH="$test_dir/stubs:$PATH_SAFE" \
+				"$REPO_ROOT/bin/test/$adapter" --lane luajit
+		fi
+		if [[ $rc -eq 1 && -z $out && $err == "$adapter: cannot create fixture directory" ]]; then
+			echo "OK $adapter stops on missing fixture allocation (status=$allocation_status)"
+		else
+			printf 'FAIL %s allocation status=%s (rc=%s): %s | %s\n' "$adapter" "$allocation_status" "$rc" "$out" "$err" >&2
+			((fails++))
+		fi
+	done
+done
+
+# An unknown lane used to report success without running any lanes. Invalid
+# requests must fail before attempting allocation, including a missing lane value.
+for bad in unknown --lane; do
+	((tests++))
+	capture env PATH="$test_dir/stubs:$PATH_SAFE" "$REPO_ROOT/bin/test/run-all" "$bad"
+	if [[ $rc -eq 2 && -z $out && $err == 'run-all: expected --lane luajit|bash4|bash32 (or no arguments)' ]]; then
+		echo "OK invalid lane request $bad fails before fixture allocation"
+	else
+		printf 'FAIL invalid lane %s (rc=%s): %s | %s\n' "$bad" "$rc" "$out" "$err" >&2
+		((fails++))
+	fi
+done
+
+shim_test_summary

@@ -21,7 +21,10 @@ _mk_tmpdir() { # $1 = name prefix
 # Fixtures are deleted with the system rm, never a shim that would trash them.
 . "$REPO_ROOT/bin/test/real_rm.bash"
 REAL_RM=$(real_rm) || exit 1
-TEST_DIR=$(_mk_tmpdir "${RM_SAFE_TEST_NAME:-rm-safe-test}")
+if ! TEST_DIR=$(_mk_tmpdir "${RM_SAFE_TEST_NAME:-rm-safe-test}") || [[ -z $TEST_DIR || ! -d $TEST_DIR ]]; then
+	echo "rm_safe_test_lib.bash: cannot create fixture directory" >&2
+	exit 1
+fi
 trap '"$REAL_RM" -rf "$TEST_DIR"' EXIT
 
 HOME_DIR="$TEST_DIR/home"

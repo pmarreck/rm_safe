@@ -18,7 +18,10 @@ SELF="$RM_SHIM"
 # Fixtures are deleted with the system rm, never a shim that would trash them.
 source "$REPO_ROOT/bin/test/real_rm.bash"
 REAL_RM=$(real_rm) || exit 1
-test_dir=$(mktemp -d "${TMPDIR:-/tmp}/${SHIM_TEST_NAME:-shim-test}.XXXXXX")
+if ! test_dir=$(mktemp -d "${TMPDIR:-/tmp}/${SHIM_TEST_NAME:-shim-test}.XXXXXX") || [[ -z $test_dir || ! -d $test_dir ]]; then
+	echo "shim_test_lib.bash: cannot create fixture directory" >&2
+	exit 1
+fi
 trap '"$REAL_RM" -rf "$test_dir"' EXIT
 # Fixtures sit in the system temp directory, where rm-safe deletes outright; these tests
 # exercise the Trash, so the temp-directory rule gets an empty zone of its own.

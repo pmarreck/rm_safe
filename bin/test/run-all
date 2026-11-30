@@ -17,7 +17,17 @@ FS_SHIM_SUITE="$REPO_ROOT/bin/test/fs_shim_test"
 LUAJIT_IMPL="$REPO_ROOT/bin/rm-safe"
 BASH_IMPL="$REPO_ROOT/bin/rm-safe.bash"
 
-WANT_LANE="${1:-}"; [[ $WANT_LANE == --lane ]] && WANT_LANE="${2:-}"
+lane_usage_error() {
+	echo 'run-all: expected --lane luajit|bash4|bash32 (or no arguments)' >&2
+	exit 2
+}
+WANT_LANE=""
+if [[ $# -gt 0 ]]; then
+	[[ $1 != --lane ]] || shift
+	[[ $# -eq 1 ]] || lane_usage_error
+	WANT_LANE=$1
+	case $WANT_LANE in luajit|bash4|bash32) ;; *) lane_usage_error ;; esac
+fi
 
 # Every suite belongs to a runner (impl-suites, shim-suites, or fs_shim_test below), so a
 # new test file can never go silently unrun.
@@ -28,7 +38,10 @@ for t in "$REPO_ROOT"/bin/test/*_test; do
 	exit 1
 done
 
-WRAP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/rm-safe-lanes.XXXXXX")
+if ! WRAP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/rm-safe-lanes.XXXXXX") || [[ -z $WRAP_DIR || ! -d $WRAP_DIR ]]; then
+	echo "run-all: cannot create fixture directory" >&2
+	exit 1
+fi
 # The lane wrappers are deleted with the system rm, never a shim that would trash them.
 . "$REPO_ROOT/bin/test/real_rm.bash"
 RM_BIN=$(real_rm) || exit 1

@@ -33,7 +33,10 @@ IMPL="${RM_SAFE_IMPL:-$REPO_ROOT/bin/rm-safe}"
 # Fixtures are deleted with the system rm, never a shim that would trash them.
 . "$REPO_ROOT/bin/test/real_rm.bash"
 REAL_RM=$(real_rm) || exit 1
-TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/rm-safe-fsshim.XXXXXX")
+if ! TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/rm-safe-fsshim.XXXXXX") || [[ -z $TEST_DIR || ! -d $TEST_DIR ]]; then
+	echo "fs_shim_test: cannot create fixture directory" >&2
+	exit 1
+fi
 trap '"$REAL_RM" -rf "$TEST_DIR"' EXIT
 # The fixtures sit in the system temp directory, where rm-safe deletes outright; these tests
 # exercise the Trash, so the temp-directory rule gets an empty zone of its own.
