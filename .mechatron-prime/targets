@@ -1,0 +1,12 @@
+# Mechatron Prime CI targets for rm_safe (Thelio x86_64-linux worker).
+# One flake attribute per line, built from the exact pushed commit.
+
+# Full suite: luajit, bash 4+ and bash 3.2 lanes plus the shim suites.
+checks.x86_64-linux.tests
+
+# The rm-safe package (packages.default); its install check keeps the rm
+# wrapper's "# rm override shim:" header that agent hooks rely on.
+checks.x86_64-linux.package
+
+# The standalone bash-only package.
+packages.x86_64-linux.rm-safe-bash

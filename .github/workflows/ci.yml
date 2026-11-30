@@ -1,10 +1,10 @@
 name: CI
 
-# Garnix already builds packages + the parity-lane check in its sealed sandbox.
-# This workflow covers what that sandbox CANNOT: the shim test (rm_override_test),
-# which drives `bash -c` and fake interpreters and needs a full environment, and
-# — on the macOS runner — the real bash 3.2 lane (Apple's /bin/bash), which
-# Garnix's Linux builders can't provide.
+# Mechatron Prime CI builds the targets in .mechatron-prime/targets (the full
+# suite in the sealed Nix sandbox, and the packages) on x86_64-linux. This
+# workflow adds a full, unsealed environment and — on the macOS runner — the
+# real bash 3.2 lane (Apple's /bin/bash) and macOS behavior (such as reading
+# the mount table with /sbin/mount), which a Linux builder can't provide.
 
 on:
   push:

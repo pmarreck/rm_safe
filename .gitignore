@@ -11,3 +11,6 @@ result-*
 
 # LLMsend inbox notes are ephemeral and private.
 /inbox/
+
+# Local pointer to the shared Mechatron Prime CI guide (a symlink outside this repository).
+/MECHATRON_PRIME_CI.md
