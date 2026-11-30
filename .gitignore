@@ -14,3 +14,6 @@ result-*
 
 # Local pointer to the shared Mechatron Prime CI guide (a symlink outside this repository).
 /MECHATRON_PRIME_CI.md
+
+# session handoff docs (skill: handoff)
+HANDOFF*
