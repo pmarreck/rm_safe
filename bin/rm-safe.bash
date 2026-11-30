@@ -330,6 +330,7 @@ _epoch_ns_str() {
 	printf '%s-%04d-%d' "$ns" "$_LOG_COUNTER" "$$"
 }
 
+_PB_AVAILABLE="" # set on first use; never taken from the environment
 _pb_encode() {
 	# Shell out to printable-binary for filesystem-safe bijective encoding.
 	# When the tool is missing (it is not a documented dependency, so this is
@@ -340,9 +341,15 @@ _pb_encode() {
 	# way to --undo it. U+2044 FRACTION SLASH is what printable-binary itself
 	# maps "/" to, so names look the same either way; the fallback need not be
 	# reversible because the fragment CONTENT carries the authoritative path.
+	# Only pipe into the helper when it exists, and silence the whole pipeline: a reader that is
+	# missing or exits early makes printf write into a closed pipe, and where SIGPIPE is ignored
+	# (as under the Nix builder) bash then prints "printf: write error: Broken pipe".
 	local s=$1 out
 	if [[ -z "$s" ]]; then echo ""; return; fi
-	if ! out=$(printf '%s' "$s" | printable-binary 2>/dev/null) || [[ -z "$out" ]]; then
+	if [[ -z $_PB_AVAILABLE ]]; then
+		if type -P printable-binary >/dev/null 2>&1; then _PB_AVAILABLE=yes; else _PB_AVAILABLE=no; fi
+	fi
+	if [[ $_PB_AVAILABLE != yes ]] || ! out=$({ printf '%s' "$s" | printable-binary; } 2>/dev/null) || [[ -z "$out" ]]; then
 		printf '%s' "${s//\//⁄}"; return
 	fi
 	# Strip trailing newline printable-binary emits

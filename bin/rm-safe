@@ -584,15 +584,22 @@ local function epoch_ns_str()
 		tonumber(ffi.C.getpid()))
 end
 
+local PB_AVAILABLE = nil -- looked up on first use
 local function pb_encode(s)
 	-- Shell out to `printable-binary` for a bijective, filesystem-safe
 	-- encoding of `s`. printable-binary encodes shell-special/whitespace
 	-- bytes to visible printable UTF-8 (/ → ⁄, space → ␣, & → ⅋, …) and is
 	-- bijective by construction. Cost: ~5ms per call. Batch-optimize later
 	-- if benchmarks warrant it.
+	-- Only pipe into the helper when it exists, and silence the whole pipeline: a reader that
+	-- is missing or exits early makes printf write into a closed pipe, and where SIGPIPE is
+	-- ignored (as under the Nix builder) the shell then prints "printf: write error: Broken pipe".
 	if s == nil or s == "" then return "" end
-	local cmd = "printf '%s' " .. shell_quote(s) .. " | printable-binary 2>/dev/null"
-	local out = capture_stdout(cmd)
+	if PB_AVAILABLE == nil then PB_AVAILABLE = command_exists("printable-binary") end
+	local out = ""
+	if PB_AVAILABLE then
+		out = capture_stdout("{ printf '%s' " .. shell_quote(s) .. " | printable-binary; } 2>/dev/null")
+	end
 	out = (out or ""):gsub("\n+$", "")
 	if out == "" then
 		-- printable-binary is not installed (it is not a documented dependency,

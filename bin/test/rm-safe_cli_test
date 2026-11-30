@@ -225,4 +225,40 @@ else
 	((fails++))
 fi
 
+# The optional printable-binary helper never leaks "printf: write error: Broken pipe" to stderr,
+# even when it exits without reading and SIGPIPE is ignored (as under the Nix builder, where the
+# notice test once failed on it), nor when it is absent. Twenty logged removals per run give the
+# old race twenty chances; fixed code cannot print the message at all.
+((tests++))
+pb_dir="$TEST_DIR/pb-stub"
+mkdir -p "$pb_dir"
+printf '#!/bin/sh\nexec 0<&-\nexit 0\n' >"$pb_dir/printable-binary"
+chmod +x "$pb_dir/printable-binary"
+pb_fails=""
+for pb_path in "$pb_dir:$PATH_BASE" "$(path_without_commands "$PATH_BASE" printable-binary)"; do
+	pb_files=()
+	for i in $(seq 1 20); do printf 'x\n' >"$WORK_DIR/pb-$i"; pb_files+=("$WORK_DIR/pb-$i"); done
+	capture env HOME="$HOME_DIR" XDG_DATA_HOME="$XDG_DIR" PATH="$pb_path" RM_SAFE_QUIET=1 \
+		bash -c 'trap "" PIPE; exec rm-safe "$@"' _ "${pb_files[@]}"
+	[[ $rc -eq 0 && -z $err && ! -e $WORK_DIR/pb-1 && ! -e $WORK_DIR/pb-20 ]] ||
+		pb_fails+=" [PATH ${pb_path%%:*}: rc=$rc err=$(head -c 300 <<<"$err")]"
+done
+# The race above needs the reader to exit before printf writes, which a quiet machine rarely
+# shows, so the shape that rules it out is also checked: in both implementations the only pipe
+# into printable-binary sends the whole pipeline's stderr to /dev/null, and runs only once the
+# helper was found.
+for pb_src in "$REPO_ROOT/bin/rm-safe" "$REPO_ROOT/bin/rm-safe.bash"; do
+	pb_lines=$(grep -n '| printable-binary' "$pb_src" | grep -v '^[0-9]*:\s*\(#\|--\)')
+	if [[ $(grep -c . <<<"$pb_lines") -ne 1 || $pb_lines != *'{ printf'*'| printable-binary; } 2>/dev/null'* ]]; then
+		pb_fails+=" [${pb_src##*/}: the printable-binary pipe must be { printf ... | printable-binary; } 2>/dev/null: $pb_lines]"
+	fi
+	grep -q 'PB_AVAILABLE' "$pb_src" || pb_fails+=" [${pb_src##*/}: no PB_AVAILABLE lookup before the pipe]"
+done
+if [[ -z $pb_fails ]]; then
+	echo "OK printable-binary never leaks a broken-pipe error, present or absent, with SIGPIPE ignored"
+else
+	printf 'FAIL printable-binary broken pipe:%s\n' "$pb_fails" >&2
+	((fails++))
+fi
+
 rm_safe_test_summary
