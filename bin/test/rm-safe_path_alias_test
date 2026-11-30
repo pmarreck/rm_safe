@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+
+# Reuse the CLI and zone contracts with exactly one transformation: their fixture root
+# goes through a symlink. /tmp -> /private/tmp on macOS must not change the result.
+RM_SAFE_TEST_NAME=rm-safe-path-alias-test
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rm_safe_test_lib.bash"
+
+mkdir -p "$TEST_DIR/physical"
+physical=$(cd -P -- "$TEST_DIR/physical" && pwd -P) || exit 1
+ln -s "$physical" "$TEST_DIR/alias" || exit 1
+for suite in rm-safe_cli_test rm-safe_zones_test; do
+	((tests++))
+	capture env TMPDIR="$TEST_DIR/alias" "$REPO_ROOT/bin/test/$suite"
+	if [[ $rc -eq 0 ]]; then
+		echo "OK $suite keeps its behavior through a symlinked fixture root"
+	else
+		printf 'FAIL %s through a symlink (rc=%s):\n%s\n%s\n' "$suite" "$rc" "$out" "$err" >&2
+		((fails++))
+	fi
+done
+
+rm_safe_test_summary

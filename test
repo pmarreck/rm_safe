@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Run every suite and the package install checks inside Nix's build sandbox.
+# Rebuild an existing test result so a cached check cannot stand in for execution.
+set -uo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || exit 1
+system=$(nix eval --impure --raw --expr builtins.currentSystem) || exit 1
+tests="$root#checks.$system.tests"
+rebuild=()
+if nix path-info "$tests" >/dev/null 2>&1; then rebuild=(--rebuild); fi
+nix build --no-link "$root#checks.$system.package" || exit 1
+exec nix build --no-link "${rebuild[@]}" "$tests"

@@ -251,7 +251,7 @@ Cautions
 - The `dd` shadow cannot know the exact number of bytes a stream will yield or protect a target changed after its forecast. Its confirmation report labels exact bounds only when the operands prove them.
 
 Testing
-- Run all lanes (luajit / bash-4+ / bash-3.2): `bin/test/run-all`. The bash 3.2 lane runs `rm-safe.bash` and every shim under bash 3.2, as macOS `/bin/bash` would. macOS supplies that bash; elsewhere the flake builds GNU bash 3.2.57 (`nix build .#bash32`), which the Nix check and devShell name in `RM_SAFE_BASH32` and a plain run builds itself. Without a bash 3.2 the lane fails rather than skips.
+- Run all required checks: `./test`. This rebuilds the full suite and package install checks inside Nix's sandbox, even when cached results exist. For focused development in `nix develop`, run `bin/test/run-all` or an individual suite. The bash 3.2 lane runs `rm-safe.bash` and every shim under bash 3.2, as macOS `/bin/bash` would. macOS supplies that bash; elsewhere the flake builds GNU bash 3.2.57 (`nix build .#bash32`), which the Nix check and devShell name in `RM_SAFE_BASH32` and a plain run builds itself. Without a bash 3.2 the lane fails rather than skips.
 - Shims: `bin/test/rm_override_test`, `find_shim_test`, `resize_shim_test` (all: `bin/test/shim-suites`)
 - Main tool: `bin/rm-safe --test`
 - Undo/restore, outright deletion and arguments: `bin/test/rm-safe_test`, `bin/test/rm-safe_zones_test`, `bin/test/rm-safe_cli_test`, `bin/test/rm-safe_atomicity_test` (all: `bin/test/impl-suites`)

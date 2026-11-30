@@ -225,6 +225,22 @@ timestamp_utc() {
 
 init() {
 	TRASH_BASE_DIR=$(get_trash_base)
+	# Operands resolve symlinked parents. Use the same physical spelling for the
+	# protection roots, notably HOME and TMPDIR below /tmp -> /private/tmp on macOS.
+	"$GMKDIR" -p "$TRASH_BASE_DIR" 2>/dev/null || {
+		echo "rm-safe: Error: Cannot create trash directories" >&2
+		exit 1
+	}
+	TRASH_BASE_DIR=$(_real_dir "$TRASH_BASE_DIR") || {
+		echo "rm-safe: Error: Cannot resolve trash directory" >&2
+		exit 1
+	}
+	if [[ -n $SYSTEM_ROOT ]]; then
+		SYSTEM_ROOT=$(_real_dir "$SYSTEM_ROOT") || {
+			echo "rm-safe: Error: Cannot resolve RM_SAFE_SYSTEM_ROOT" >&2
+			exit 1
+		}
+	fi
 	TRASH_FILES_DIR="$TRASH_BASE_DIR/files"
 	TRASH_INFO_DIR="$TRASH_BASE_DIR/info"
 	LOG_DIR="$TRASH_BASE_DIR/rm-safe-log"

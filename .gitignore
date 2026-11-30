@@ -17,3 +17,6 @@ result-*
 
 # session handoff docs (skill: handoff)
 HANDOFF*
+
+# Local verification logs.
+/.evidence/
