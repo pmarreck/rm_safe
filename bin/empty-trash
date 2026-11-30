@@ -7,6 +7,12 @@
 # deleted when the log cannot be written. A symlinked Trash or Trash subdirectory is never
 # followed, entries are removed with the system rm (a symlink entry goes without its target),
 # and rm-safe's own log directory is kept. Kept bash 3.2 compatible.
+#
+# --retention is the 30-day Trash and log retention (owner decision 2026-11-30), which rm-safe
+# starts in the background at most once a day. Correctness never depends on its lock: every
+# entry is first renamed atomically into a private .rm-safe-expiring.* directory and only that
+# directory is deleted, so a concurrent --undo or a second maintainer either takes the entry
+# first or finds it gone. The lock only saves duplicate work.
 
 set -u
 shopt -s nullglob dotglob
@@ -33,16 +39,24 @@ Permanently deletes what is in your Trash: the home Trash (XDG Trash on Linux,
 Each target is recorded in rm-safe's Trash log (rm-safe --log) before anything
 is deleted; when the log cannot be written, nothing is deleted. rm-safe's own log
 directory is kept. Agents: ask the owner before running this.
+
+  empty-trash --retention
+
+The automatic retention that rm-safe starts, at most once a day, in the
+background: entries trashed more than RM_SAFE_RETENTION_DAYS days ago (default
+30; 0 or off turns it off) and rm-safe log entries older than that are deleted
+without asking. RM_SAFE_NOW (epoch seconds) replaces the clock, for tests.
 EOF
 }
 
 die_usage() { echo "$PROG: $*" >&2; echo "Try '$PROG --help' for more information." >&2; exit 2; }
 die() { echo "$PROG: $*" >&2; exit 1; }
 
-dry_run=false yes=false older_days=""
+dry_run=false yes=false older_days="" retention=false
 MATCHES=()
 for arg in "$@"; do
 	case $arg in
+		--retention) retention=true ;;
 		--dry-run) dry_run=true ;;
 		--yes) yes=true ;;
 		--match=?*) MATCHES+=("${arg#--match=}") ;;
@@ -55,6 +69,22 @@ for arg in "$@"; do
 		*) die_usage "unknown argument '$arg'" ;;
 	esac
 done
+# RM_SAFE_NOW is a test clock. A forged clock with the host's volumes once expired real entries
+# in a mounted volume's Trash, so it is honored only when both volume sources are forged too.
+if [[ -n ${RM_SAFE_NOW:-} ]]; then
+	for var in RM_SAFE_MOUNTS_FILE RM_SAFE_VOLUMES_DIR; do
+		[[ -n ${!var:-} ]] || die_usage "RM_SAFE_NOW is a test clock and needs $var set to a fixture too; nothing deleted"
+	done
+fi
+if [[ $retention == true ]]; then
+	[[ $# -eq 1 ]] || die_usage "--retention takes no other options"
+	older_days=${RM_SAFE_RETENTION_DAYS:-30}
+	case $older_days in
+		0 | off) exit 0 ;;
+	esac
+	[[ $older_days =~ ^[0-9]+$ ]] || die_usage "RM_SAFE_RETENTION_DAYS needs a whole number of days, not '$older_days'"
+	yes=true
+fi
 
 os=$(uname -s 2>/dev/null || echo unknown)
 case $os in
@@ -63,6 +93,13 @@ case $os in
 esac
 uid=$(id -u)
 user_name=$(id -un 2>/dev/null || echo "$uid")
+
+# The clock: RM_SAFE_NOW (epoch seconds) for tests, else now.
+now=${RM_SAFE_NOW:-$(date +%s)}
+[[ $now =~ ^[0-9]+$ ]] || die_usage "RM_SAFE_NOW needs epoch seconds, not '$now'"
+# fmt_epoch EPOCH FORMAT [-u]: EPOCH formatted, in local time or (with -u) UTC.
+fmt_epoch() { date ${3:-} -d "@$1" "+$2" 2>/dev/null || date ${3:-} -r "$1" "+$2" 2>/dev/null; }
+mtime_of() { stat -c %Y -- "$1" 2>/dev/null || stat -f %m -- "$1" 2>/dev/null; }
 
 # --- the system rm, never the rm shim (which would route back through rm-safe) --------------
 
@@ -121,11 +158,15 @@ unescape_mount_path() {
 	printf '%s' "$s"
 }
 
+# The home Trash, exactly as rm-safe finds it (get_trash_base): root's own under sudo, even when
+# HOME still names the invoking user's.
 if [[ $os == Darwin ]]; then
 	home_trash=$HOME/.Trash
+	[[ $uid -ne 0 ]] || home_trash=/var/root/.Trash
 	home_kind=finder-home
 else
 	home_trash=${XDG_DATA_HOME:-$HOME/.local/share}/Trash
+	[[ $uid -ne 0 ]] || home_trash=/root/.local/share/Trash
 	home_kind=xdg
 fi
 if [[ -L $home_trash ]]; then
@@ -133,7 +174,72 @@ if [[ -L $home_trash ]]; then
 fi
 is_real_dir "$home_trash" && add_root "$home_trash" "$home_kind"
 
-if [[ $os == Linux ]]; then
+# --- retention: at most once a day, one maintainer at a time ------------------------------------
+
+stamp_file="$home_trash/.rm-safe-retention-last"
+lock_dir="$home_trash/.rm-safe-retention.lock"
+today=$(fmt_epoch "$now" %Y-%m-%d) || die "cannot format today's date; nothing deleted"
+done_today() { [[ -f $stamp_file && ! -L $stamp_file && $(cat "$stamp_file" 2>/dev/null) == "$today" ]]; }
+
+# Takes the lock unless a live maintainer holds it. A lock whose holder is gone, or that is over a
+# day old (its PID may have been reused), is taken over: safety never depends on the lock.
+take_lock() {
+	local holder="" age
+	if mkdir "$lock_dir" 2>/dev/null; then
+		printf '%s\n' "$$" >"$lock_dir/pid"
+		return 0
+	fi
+	[[ -d $lock_dir && ! -L $lock_dir ]] || return 1
+	holder=$(cat "$lock_dir/pid" 2>/dev/null)
+	age=$(($(date +%s) - $(mtime_of "$lock_dir" || echo 0)))
+	if [[ $holder =~ ^[0-9]+$ ]] && kill -0 "$holder" 2>/dev/null && ((age < 86400)); then
+		return 1
+	fi
+	"$real_rm" -rf -- "$lock_dir"
+	mkdir "$lock_dir" 2>/dev/null || return 1
+	printf '%s\n' "$$" >"$lock_dir/pid"
+}
+release_lock() {
+	[[ $(cat "$lock_dir/pid" 2>/dev/null) == "$$" ]] && "$real_rm" -rf -- "$lock_dir"
+	return 0
+}
+
+if [[ $retention == true ]]; then
+	is_real_dir "$home_trash" || exit 0
+	done_today && exit 0
+	real_rm=$(resolve_rm) || die "no system rm found (set REAL_RM); nothing deleted"
+	take_lock || exit 0
+	trap release_lock EXIT
+	# Another maintainer may have finished between the first check and the lock.
+	done_today && exit 0
+fi
+
+# Host volume Trashes belong to the account, not to whatever HOME a test or sandbox set (other
+# projects' tests run rm under fixture HOMEs, and their retention runs must not reach real volumes):
+# with the host's own volume sources, they are used only when HOME is the account's home directory.
+account_home() {
+	local h=""
+	if [[ $os == Darwin ]]; then
+		h=$(dscl . -read "/Users/$user_name" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
+	else
+		h=$(getent passwd "$uid" 2>/dev/null | cut -d: -f6)
+	fi
+	[[ -n $h ]] && (cd -P -- "$h" 2>/dev/null && pwd -P)
+}
+volumes_allowed=true
+if [[ ($os == Linux && -z ${RM_SAFE_MOUNTS_FILE:-}) || ($os == Darwin && -z ${RM_SAFE_VOLUMES_DIR:-}) ]]; then
+	this_home=$( (cd -P -- "${HOME:-/nonexistent}" 2>/dev/null && pwd -P) || true)
+	acct_home=$(account_home || true)
+	if [[ -z $acct_home || $this_home != "$acct_home" ]]; then
+		volumes_allowed=false
+		[[ $retention == true ]] ||
+			echo "$PROG: skipping volume Trashes: HOME (${HOME:-unset}) is not this account's home (${acct_home:-unknown})" >&2
+	fi
+fi
+
+if [[ $volumes_allowed != true ]]; then
+	:
+elif [[ $os == Linux ]]; then
 	mounts_file=${RM_SAFE_MOUNTS_FILE:-/proc/mounts}
 	if [[ -r $mounts_file ]]; then
 		while read -r _dev mp_raw _rest; do
@@ -157,11 +263,11 @@ fi
 
 # --- targets -----------------------------------------------------------------------------------
 
-T_PATH=() T_INFO=() T_ORIG=() T_DATE=() T_KIND=() T_KIB=()
+T_PATH=() T_INFO=() T_ORIG=() T_DATE=() T_KIND=() T_KIB=() T_ROOT=()
 cutoff_epoch="" cutoff_stamp=""
 if [[ -n $older_days ]]; then
-	cutoff_epoch=$(($(date +%s) - older_days * 86400))
-	cutoff_stamp=$(date -d "@$cutoff_epoch" +%Y-%m-%dT%H:%M:%S 2>/dev/null || date -r "$cutoff_epoch" +%Y-%m-%dT%H:%M:%S 2>/dev/null) ||
+	cutoff_epoch=$((now - older_days * 86400))
+	cutoff_stamp=$(fmt_epoch "$cutoff_epoch" %Y-%m-%dT%H:%M:%S) ||
 		die "cannot compute the --older-than cutoff on this system; nothing deleted"
 fi
 
@@ -218,6 +324,7 @@ add_target() {
 	T_DATE+=("${deleted:-unknown}")
 	T_KIND+=("$kind")
 	T_KIB+=("${kib:-0}")
+	T_ROOT+=("$current_root")
 }
 
 # Entries in files/ (with their records), records whose entry is gone, and gio's expunged/.
@@ -268,6 +375,7 @@ collect_finder() {
 }
 
 for ((r = 0; r < ${#ROOTS[@]}; r++)); do
+	current_root=$r
 	case ${ROOT_KINDS[r]} in
 		xdg) collect_xdg "${ROOTS[r]}" xdg ;;
 		*) collect_finder "${ROOTS[r]}" "${ROOT_KINDS[r]}" ;;
@@ -286,7 +394,7 @@ if [[ $dry_run == true ]]; then
 	echo "$PROG: would delete $summary (dry run; nothing deleted)" >&2
 	exit 0
 fi
-if ((count == 0)); then
+if ((count == 0)) && [[ $retention != true ]]; then
 	echo "$PROG: nothing to delete" >&2
 	exit 0
 fi
@@ -310,33 +418,111 @@ if [[ $yes != true ]]; then
 	esac
 fi
 
-real_rm=$(resolve_rm) || die "no system rm found (set REAL_RM); nothing deleted"
+[[ -n ${real_rm:-} ]] || real_rm=$(resolve_rm) || die "no system rm found (set REAL_RM); nothing deleted"
 
-# One log fragment for the run, in rm-safe's format (timestamp, user, action, original path,
-# Trash path, details), written before anything is deleted.
-log_dir="$home_trash/rm-safe-log/days/$(date -u +%Y-%m-%d)"
-ns=$(date +%s%N 2>/dev/null)
-[[ $ns =~ ^[0-9]+$ ]] || ns="$(date +%s)000000000"
-fragment="$log_dir/$ns-0001-$$-empty-trash"
-stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-if ! mkdir -p "$log_dir" 2>/dev/null || ! (
-	set -C
-	for ((i = 0; i < count; i++)); do
-		printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$stamp" "$user_name" EMPTY_TRASH "${T_ORIG[i]}" "${T_PATH[i]}" \
+# Log fragments in rm-safe's format (timestamp, user, action, original path, Trash path,
+# details), each created exclusively: write_fragment SUFFIX LINES sets FRAGMENT.
+log_root="$home_trash/rm-safe-log"
+log_stamp=$(fmt_epoch "$now" %Y-%m-%dT%H:%M:%SZ -u)
+log_seq=0 FRAGMENT=""
+write_fragment() {
+	local dir ns name
+	dir="$log_root/days/$(fmt_epoch "$now" %Y-%m-%d -u)"
+	ns=""
+	[[ -n ${RM_SAFE_NOW:-} ]] || ns=$(date +%s%N 2>/dev/null)
+	[[ $ns =~ ^[0-9]+$ ]] || ns="${now}000000000"
+	log_seq=$((log_seq + 1))
+	name="$dir/$ns-$(printf '%04d' "$log_seq")-$$-$1"
+	mkdir -p "$dir" 2>/dev/null && (set -C && printf '%s\n' "$2" >"$name") 2>/dev/null && FRAGMENT=$name
+}
+action=EMPTY_TRASH suffix=empty-trash
+[[ $retention != true ]] || action=EXPIRE suffix=expire
+if ((count > 0)); then
+	lines=$(for ((i = 0; i < count; i++)); do
+		printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$log_stamp" "$user_name" "$action" "${T_ORIG[i]}" "${T_PATH[i]}" \
 			"kind=${T_KIND[i]} size_kib=${T_KIB[i]} trashed=${T_DATE[i]}"
-	done >"$fragment"
-) 2>/dev/null; then
-	die "cannot write the Trash log in $log_dir; nothing deleted"
+	done)
+	write_fragment "$suffix" "$lines" || die "cannot write the Trash log in $log_root; nothing deleted"
 fi
 
-failed=0
+# A staging directory left by an interrupted run holds only entries already logged for deletion.
+for ((r = 0; r < ${#ROOTS[@]}; r++)); do
+	for leftover in "${ROOTS[r]}"/.rm-safe-expiring.*; do
+		is_real_dir "$leftover" && "$real_rm" -rf -- "$leftover"
+	done
+done
+
+# Each entry is renamed atomically into a private staging directory in its own Trash, then its
+# record goes; only the staging directories are deleted. An entry that vanished in between was
+# restored or taken by another run, and is left to them.
+STAGING=()
+failed=0 skipped=0
 for ((i = 0; i < count; i++)); do
-	if ! "$real_rm" -rf -- "${T_PATH[i]}" || [[ -e ${T_PATH[i]} || -L ${T_PATH[i]} ]]; then
+	r=${T_ROOT[i]}
+	if [[ -z ${STAGING[r]:-} ]]; then
+		if ! STAGING[r]=$(mktemp -d "${ROOTS[r]}/.rm-safe-expiring.XXXXXX"); then
+			echo "$PROG: cannot create a staging directory in ${ROOTS[r]}; ${T_PATH[i]} not deleted" >&2
+			failed=$((failed + 1))
+			continue
+		fi
+	fi
+	if mv -- "${T_PATH[i]}" "${STAGING[r]}/$i" 2>/dev/null; then
+		[[ -z ${T_INFO[i]} ]] || "$real_rm" -f -- "${T_INFO[i]}"
+	elif [[ -e ${T_PATH[i]} || -L ${T_PATH[i]} ]]; then
 		echo "$PROG: could not delete ${T_PATH[i]}" >&2
 		failed=$((failed + 1))
-		continue
+	else
+		skipped=$((skipped + 1))
 	fi
-	[[ -z ${T_INFO[i]} ]] || "$real_rm" -f -- "${T_INFO[i]}"
 done
-echo "$PROG: deleted $((count - failed)) of $summary; log: $fragment" >&2
+for ((r = 0; r < ${#ROOTS[@]}; r++)); do
+	[[ -n ${STAGING[r]:-} ]] || continue
+	"$real_rm" -rf -- "${STAGING[r]}" || { echo "$PROG: could not delete ${STAGING[r]}" >&2; failed=$((failed + 1)); }
+done
+
+# Retention also prunes rm-safe log fragments older than the cutoff: whole day shards (their
+# names are UTC days) and legacy flat fragments (named by their epoch nanoseconds), then logs
+# the pruning and stamps the day.
+pruned=0
+prune_log() {
+	local cutoff_day shard name frag ns n
+	local batch=()
+	cutoff_day=$(fmt_epoch "$cutoff_epoch" %Y-%m-%d -u) || return 0
+	is_real_dir "$log_root" || return 0
+	if is_real_dir "$log_root/days"; then
+		for shard in "$log_root/days"/*; do
+			name=${shard##*/}
+			[[ $name =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && is_real_dir "$shard" && [[ $name < $cutoff_day ]] || continue
+			n=0
+			for frag in "$shard"/*; do n=$((n + 1)); done
+			"$real_rm" -rf -- "$shard" && pruned=$((pruned + n))
+		done
+	fi
+	for frag in "$log_root"/*; do
+		name=${frag##*/}
+		[[ -f $frag && ! -L $frag && $name =~ ^([0-9]{10,})- ]] || continue
+		ns=${BASH_REMATCH[1]}
+		((10#${ns:0:$((${#ns} - 9))} < cutoff_epoch)) || continue
+		batch+=("$frag")
+		if ((${#batch[@]} >= 500)); then
+			"$real_rm" -f -- "${batch[@]}" && pruned=$((pruned + ${#batch[@]}))
+			batch=()
+		fi
+	done
+	if ((${#batch[@]} > 0)); then
+		"$real_rm" -f -- "${batch[@]}" && pruned=$((pruned + ${#batch[@]}))
+	fi
+}
+if [[ $retention == true ]]; then
+	prune_log
+	if ((pruned > 0)); then
+		write_fragment expire-log "$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$log_stamp" "$user_name" EXPIRE_LOG "$log_root" N/A \
+			"fragments=$pruned older_than=$(fmt_epoch "$cutoff_epoch" %Y-%m-%d -u)")" ||
+			echo "$PROG: could not log the pruning of $pruned log fragment(s)" >&2
+	fi
+	printf '%s\n' "$today" >"$stamp_file.$$" && mv -f -- "$stamp_file.$$" "$stamp_file"
+	((failed == 0))
+	exit
+fi
+echo "$PROG: deleted $((count - failed - skipped)) of $summary; log: $FRAGMENT" >&2
 ((failed == 0))

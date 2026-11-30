@@ -14,11 +14,12 @@ Open work in priority order. Completed items retire to docs/PLAN_LOG.md; backgro
 - [x] May agents run empty-trash unprompted? Answer: no; agents run it only when Peter asks (Peter, 2026-11-30, via the orchestrator). The README's "ask first" wording stands, and the canonical agent brief says the same. (done 2026-11-30 13:22 EST)
 - [x] Should rm-safe-log, which grows without bound (an earlier note measured 178 MB), be pruned? Answer: yes, with the Trash: log entries and the Trash entries they reference are discarded after 30 days, checked at most once a day by a process a normal rm-safe run forks; no daemon (Peter, 2026-11-30, via the orchestrator). (done 2026-11-30 13:34 EST)
 - [x] empty-trash --match=GLOB (repeatable; the original name from .trashinfo, else the Trash name), so the 381 .llmsend-note.* copies can be emptied alone; and never treat rm-safe's own .rm-safe-* state at a Trash root (in-flight cross-device staging) as an entry (inbox 2026-11-30). (done 2026-11-30 13:40 EST)
-- [ ] 30-day retention: once a day a normal rm-safe run forks `empty-trash --retention`, which expires Trash entries and log fragments older than RM_SAFE_RETENTION_DAYS (default 30), deleting through atomic renames into a private staging dir so it never races --undo; lock only dedupes; injectable clock; fixture-only tests (inbox 2026-11-30).
+- [ ] Fix the macOS shim failures that run-all on m4max shows at 6bb14ae in both bash lanes (and GitHub's macOS job since 2026-11-08): rmdir shadow does not trash an empty directory; find shadow fails "terminal -delete" and "hid a failed safe deletion". Witness red on the Mac first; Peter's Mac must not pull until fixed.
+- [ ] Make the aarch64-darwin Nix checks build: nixpkgs bash-3.2.57 fails to link with the current Darwin clang (m4max and GitHub macos-latest), so checks.aarch64-darwin.tests and the GitHub macOS job never reach the tests.
+- [x] 30-day retention: once a day a normal rm-safe run forks `empty-trash --retention`, which expires Trash entries and log fragments older than RM_SAFE_RETENTION_DAYS (default 30), deleting through atomic renames into a private staging dir so it never races --undo; lock only dedupes; injectable clock; fixture-only tests (inbox 2026-11-30). Detached with every inherited descriptor closed; host volumes only under the account's own HOME; RM_SAFE_NOW refused without forged volume sources. (done 2026-11-30 14:21 EST)
 
 ## Decisions for Peter
 
-- [x] Should `unlink` join the safe-trash surface? Answer: yes; it follows the same rules as rm (Peter, 2026-11-29). (done 2026-11-29 22:12 EST)
 - [x] How should bin/rm-safe (1630 code lines) and bin/rm-safe.bash (1521) meet the 500-line limit? Answer: for now, a single-file exception (Peter, 2026-11-29): each stays one installable executable the rm shim can exec or copy; commits that touch them set the line-limit bypass. (done 2026-11-29 22:12 EST)
 
 ## Follow-ups

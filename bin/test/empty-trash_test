@@ -138,6 +138,54 @@ if [[ $(id -u) -ne 0 ]]; then
 	fi
 fi
 
+# RM_SAFE_NOW is a test clock: it is refused unless RM_SAFE_MOUNTS_FILE and RM_SAFE_VOLUMES_DIR
+# are set too, so a test that forgets its fixture volumes can never expire entries in the host's
+# volume Trashes (which happened once). Harmless even if the guard regresses: a dry run, and a
+# retention run whose cutoff is centuries back and whose system rm always fails.
+((tests++))
+make_linux_fixture clockguard
+false_rm="$stub_dir/false-rm"
+printf '#!/bin/sh\nexit 1\n' >"$false_rm"; chmod +x "$false_rm"
+guard_run() { # VAR-to-unset args...
+	local unset_var=$1
+	shift
+	no_ctty env -u "$unset_var" HOME="$home" XDG_DATA_HOME="$xdg" RM_SAFE_NOW="$(date +%s)" RM_SAFE_RETENTION_DAYS=100000 \
+		REAL_RM="$false_rm" PATH="$stub_dir:$PATH_SAFE" "$EMPTY_TRASH" "$@" >/dev/null 2>"$test_dir/guard-err"
+}
+guard_fails=""
+for unset_var in RM_SAFE_MOUNTS_FILE RM_SAFE_VOLUMES_DIR; do
+	for mode in "--dry-run --older-than=1" --retention; do
+		# shellcheck disable=SC2086 # mode is two words on purpose.
+		guard_run "$unset_var" $mode
+		guard_rc=$?
+		[[ $guard_rc -eq 2 && $(cat "$test_dir/guard-err") == *RM_SAFE_NOW*"$unset_var"* ]] ||
+			guard_fails+=" [$unset_var unset, $mode: rc=$guard_rc $(cat "$test_dir/guard-err")]"
+	done
+done
+if [[ -z $guard_fails && -f $trash/files/old.txt && ! -e $trash/.rm-safe-retention-last ]]; then
+	echo "✓ empty-trash refuses the RM_SAFE_NOW test clock without fixture volume sources"
+else
+	echo "✗ empty-trash clock guard:$guard_fails" >&2
+	((fails++))
+fi
+
+# Host volume Trashes belong to the account, not to whatever HOME a test or sandbox set: with a
+# substituted HOME and the host's own volume sources, empty-trash skips them and says so. (Other
+# projects' tests run rm under fixture HOMEs; their retention runs must not reach real volumes.)
+# A dry run, so harmless even if the rule regresses.
+((tests++))
+make_linux_fixture foreignhome
+no_ctty env -u RM_SAFE_MOUNTS_FILE -u RM_SAFE_VOLUMES_DIR HOME="$home" XDG_DATA_HOME="$xdg" REAL_RM="$false_rm" \
+	PATH="$stub_dir:$PATH_SAFE" "$EMPTY_TRASH" --dry-run >"$test_dir/fh-out" 2>"$test_dir/fh-err"
+fh_rc=$?
+if [[ $fh_rc -eq 0 && $(cat "$test_dir/fh-err") == *"skipping volume Trashes"*"not this account's home"* &&
+	$(cat "$test_dir/fh-out") == *"$trash/files/old.txt"* && $(cat "$test_dir/fh-out") != *"/.Trash-$uid/"* ]]; then
+	echo "✓ empty-trash leaves host volume Trashes alone under a substituted HOME"
+else
+	echo "✗ empty-trash substituted HOME (rc=$fh_rc): $(cat "$test_dir/fh-err") | $(head -c 600 "$test_dir/fh-out")" >&2
+	((fails++))
+fi
+
 # --match=GLOB (repeatable) keeps everything whose original name (from its .trashinfo, else its
 # name in the Trash) matches none of the patterns; it combines with --dry-run and --older-than.
 ((tests++))

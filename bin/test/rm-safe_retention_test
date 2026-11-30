@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+
+# 30-day Trash and log retention (owner decision 2026-11-30) against RM_SAFE_BIN and the real
+# empty-trash, on fixtures only. A normal rm-safe run starts `empty-trash --retention` at most once
+# a day; it expires Trash entries and log fragments older than RM_SAFE_RETENTION_DAYS. The clock
+# is RM_SAFE_NOW with TZ=UTC, and RM_SAFE_RETENTION_FOREGROUND=1 runs the maintainer in the
+# foreground, so no check depends on timing.
+
+RM_SAFE_TEST_NAME=rm-safe-retention-test
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rm_safe_test_lib.bash"
+
+T=1800000000 # 2027-01-15T08:00:00Z
+day=86400
+utc() { date -u -d "@$1" "+${2:-%Y-%m-%dT%H:%M:%S}" 2>/dev/null || date -u -r "$1" "+${2:-%Y-%m-%dT%H:%M:%S}"; }
+stamp="$TRASH_BASE/.rm-safe-retention-last"
+lock="$TRASH_BASE/.rm-safe-retention.lock"
+fresh() {
+	reset_trash
+	"$REAL_RM" -rf -- "$stamp" "$lock" "$TRASH_BASE"/.rm-safe-expiring.* "$LOG_DIR/days"
+}
+# old_entry NAME AGE_DAYS [NOW]: a Trash entry with a record trashed AGE_DAYS before NOW (T).
+old_entry() {
+	printf '%s\n' "$1" >"$TRASH_FILES/$1"
+	printf '[Trash Info]\nPath=/home/u/%s\nDeletionDate=%s\n' "$1" "$(utc $((${3:-$T} - $2 * day)))" >"$TRASH_INFO/$1.trashinfo"
+}
+# run_at NOW [ENV=VALUE...] -- rm-safe ARGS: a run whose daily retention runs in the foreground.
+run_at() {
+	local when=$1 out err rc
+	shift
+	local extra=()
+	while [[ $# -gt 0 && $1 != -- ]]; do extra+=("$1"); shift; done
+	shift
+	capture env TZ=UTC REAL_RM="$REAL_RM" RM_SAFE_NOW="$when" RM_SAFE_RETENTION_DAYS=30 RM_SAFE_RETENTION_FOREGROUND=1 ${extra[@]+"${extra[@]}"} \
+		HOME="$HOME_DIR" XDG_DATA_HOME="$XDG_DIR" PATH="$PATH_BASE" rm-safe "$@"
+	RM_RC=$rc RM_ERR=$err
+}
+# maintain NOW [ENV=VALUE...]: empty-trash --retention run directly; sets M_RC and M_ERR.
+maintain() {
+	local when=$1 out err rc
+	shift
+	capture env TZ=UTC REAL_RM="$REAL_RM" RM_SAFE_NOW="$when" RM_SAFE_RETENTION_DAYS=30 "$@" \
+		HOME="$HOME_DIR" XDG_DATA_HOME="$XDG_DIR" PATH="$PATH_BASE" empty-trash --retention
+	M_RC=$rc M_ERR=$err
+}
+stamp_is() { [[ -f $stamp && $(cat "$stamp") == "$1" ]]; }
+
+# A normal run expires entries trashed 31 days ago with their records, keeps those trashed 29
+# days ago, logs what it expired (EXPIRE lines in rm-safe --log) and stamps the day.
+fresh
+((tests++))
+old_entry e31 31
+old_entry e29 29
+printf 'r1\n' >"$WORK_DIR/r1"
+run_at "$T" -- "$WORK_DIR/r1"
+r1_rc=$RM_RC
+run_cmd --log
+if [[ $r1_rc -eq 0 && ! -e $TRASH_FILES/e31 && ! -e $TRASH_INFO/e31.trashinfo && -f $TRASH_FILES/e29 && -f $TRASH_INFO/e29.trashinfo &&
+	-f $TRASH_FILES/r1 && $RM_OUT == *EXPIRE*/home/u/e31* && $RM_OUT != *EXPIRE*/home/u/e29* ]] && stamp_is "$(utc "$T" %Y-%m-%d)"; then
+	echo "OK a run expires 31-day entries, keeps 29-day ones, logs and stamps the day"
+else
+	printf 'FAIL 30-day expiry (rc=%s): %s | log: %s | stamp: %s\n' "$r1_rc" "$RM_ERR" "$RM_OUT" "$(cat "$stamp" 2>&1)" >&2
+	((fails++))
+fi
+
+# At most once a day: a later run the same day leaves a newly old entry alone; the next day's
+# first run expires it.
+((tests++))
+old_entry f31 31
+printf 'r2\n' >"$WORK_DIR/r2"
+run_at $((T + 3600)) -- "$WORK_DIR/r2"
+same_day_kept=$([[ -f $TRASH_FILES/f31 ]] && echo yes)
+printf 'r3\n' >"$WORK_DIR/r3"
+run_at $((T + day)) -- "$WORK_DIR/r3"
+if [[ $same_day_kept == yes && ! -e $TRASH_FILES/f31 ]] && stamp_is "$(utc $((T + day)) %Y-%m-%d)"; then
+	echo "OK retention runs once a day, at the day's first run"
+else
+	printf 'FAIL daily gating (same day kept=%s, f31 now %s, stamp %s)\n' "$same_day_kept" "$([[ -e $TRASH_FILES/f31 ]] && echo present || echo gone)" "$(cat "$stamp" 2>&1)" >&2
+	((fails++))
+fi
+
+# Log fragments older than the cutoff go (whole day shards and legacy flat fragments, including
+# one whose Trash file is long gone); newer ones stay; the pruning itself is logged.
+fresh
+((tests++))
+old_day=$(utc $((T - 40 * day)) %Y-%m-%d)
+new_day=$(utc $((T - 10 * day)) %Y-%m-%d)
+mkdir -p "$LOG_DIR/days/$old_day" "$LOG_DIR/days/$new_day"
+printf 'x\tu\tTRASH_MANUAL\t/home/u/gone\t%s/gone\t\n' "$TRASH_FILES" >"$LOG_DIR/days/$old_day/$((T - 40 * day))000000000-0001-1-old"
+printf 'x\tu\tTRASH_MANUAL\t/home/u/kept\tN/A\t\n' >"$LOG_DIR/days/$new_day/$((T - 10 * day))000000000-0001-1-new"
+printf 'legacy-old\n' >"$LOG_DIR/$((T - 40 * day))000000000-0001-1-flat-old"
+printf 'legacy-new\n' >"$LOG_DIR/$((T - 10 * day))000000000-0001-1-flat-new"
+printf 'r4\n' >"$WORK_DIR/r4"
+run_at "$T" -- "$WORK_DIR/r4"
+run_cmd --log
+if [[ ! -e $LOG_DIR/days/$old_day && -d $LOG_DIR/days/$new_day && ! -e $LOG_DIR/$((T - 40 * day))000000000-0001-1-flat-old &&
+	-f $LOG_DIR/$((T - 10 * day))000000000-0001-1-flat-new && $RM_OUT == *EXPIRE_LOG* && $RM_OUT == *legacy-new* ]]; then
+	echo "OK log fragments past the cutoff are pruned, newer ones kept, and the pruning logged"
+else
+	printf 'FAIL log retention: %s | log: %s\n' "$RM_ERR" "$RM_OUT" >&2
+	((fails++))
+fi
+
+# An entry with no record falls back to its ctime: kept at 29 days, expired at 31.
+fresh
+((tests++))
+now=$(date +%s)
+printf 'bare\n' >"$TRASH_FILES/bare"
+printf 'r5\n' >"$WORK_DIR/r5"
+run_at $((now + 29 * day)) -- "$WORK_DIR/r5"
+bare_29=$([[ -f $TRASH_FILES/bare ]] && echo kept)
+printf 'r6\n' >"$WORK_DIR/r6"
+run_at $((now + 31 * day)) -- "$WORK_DIR/r6"
+if [[ $bare_29 == kept && ! -e $TRASH_FILES/bare ]]; then
+	echo "OK an entry without a record expires by its ctime"
+else
+	printf 'FAIL ctime fallback (29 days: %s, 31 days: %s)\n' "$bare_29" "$([[ -e $TRASH_FILES/bare ]] && echo kept || echo gone)" >&2
+	((fails++))
+fi
+
+# RM_SAFE_RETENTION_DAYS=0 turns it off: nothing expires and no day is stamped.
+fresh
+((tests++))
+old_entry off31 31
+printf 'r7\n' >"$WORK_DIR/r7"
+run_at "$T" RM_SAFE_RETENTION_DAYS=0 -- "$WORK_DIR/r7"
+if [[ -f $TRASH_FILES/off31 && ! -e $stamp ]]; then
+	echo "OK RM_SAFE_RETENTION_DAYS=0 turns retention off"
+else
+	echo "FAIL retention off: off31 $([[ -e $TRASH_FILES/off31 ]] && echo kept || echo gone), stamp $([[ -e $stamp ]] && echo written || echo absent)" >&2
+	((fails++))
+fi
+
+# A lock held by a live maintainer makes another skip the day; a lock left by a dead one, and the
+# staging directory of a maintainer killed mid-run, are taken over and cleaned by the next run.
+fresh
+((tests++))
+old_entry locked31 31
+mkdir -p "$lock"
+printf '%s\n' "$$" >"$lock/pid"
+maintain "$T"
+live_kept=$([[ -f $TRASH_FILES/locked31 && ! -e $stamp && $M_RC -eq 0 ]] && echo yes)
+true &
+dead_pid=$!
+wait "$dead_pid"
+printf '%s\n' "$dead_pid" >"$lock/pid"
+mkdir -p "$TRASH_BASE/.rm-safe-expiring.killed/0"
+printf 'half\n' >"$TRASH_BASE/.rm-safe-expiring.killed/0/leftover"
+maintain "$T"
+if [[ $live_kept == yes && $M_RC -eq 0 && ! -e $TRASH_FILES/locked31 && ! -e $TRASH_BASE/.rm-safe-expiring.killed && ! -e $lock ]] &&
+	stamp_is "$(utc "$T" %Y-%m-%d)"; then
+	echo "OK a live lock skips the day; a dead maintainer's lock and staging are taken over"
+else
+	printf 'FAIL locking (live kept=%s, rc=%s): %s\n' "$live_kept" "$M_RC" "$M_ERR" >&2
+	((fails++))
+fi
+
+# Two maintainers at once expire every old entry exactly once, both succeed, and leave no
+# staging directory or lock behind, whichever of them wins the lock or each rename.
+fresh
+((tests++))
+for i in $(seq 1 40); do old_entry "c$i" 31; done
+old_entry c-new 5
+(maintain "$T"; printf '%s\n' "$M_RC" >"$TEST_DIR/m1.rc"; printf '%s' "$M_ERR" >"$TEST_DIR/m1.err") &
+m1=$!
+(maintain "$T"; printf '%s\n' "$M_RC" >"$TEST_DIR/m2.rc"; printf '%s' "$M_ERR" >"$TEST_DIR/m2.err") &
+m2=$!
+wait "$m1" "$m2"
+left=$(find "$TRASH_FILES" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
+if [[ $(cat "$TEST_DIR/m1.rc") == 0 && $(cat "$TEST_DIR/m2.rc") == 0 && $left -eq 1 && -f $TRASH_FILES/c-new &&
+	-z $(find "$TRASH_BASE" -maxdepth 1 -name '.rm-safe-expiring.*') && ! -e $lock && ! -s $TEST_DIR/m1.err && ! -s $TEST_DIR/m2.err ]]; then
+	echo "OK two concurrent maintainers expire each old entry once and both succeed"
+else
+	printf 'FAIL concurrent maintainers (rc %s/%s, %s entries left): %s %s\n' "$(cat "$TEST_DIR/m1.rc")" "$(cat "$TEST_DIR/m2.rc")" "$left" \
+		"$(cat "$TEST_DIR/m1.err")" "$(cat "$TEST_DIR/m2.err")" >&2
+	((fails++))
+fi
+
+# Without the foreground switch the maintainer runs detached: rm-safe returns at once, and a
+# caller capturing its output does not wait, while the maintainer (a stub gated on a FIFO) is
+# still running. RM_SAFE_EMPTY_TRASH names the maintainer to run.
+fresh
+((tests++))
+gate_dir="$TEST_DIR/gate"
+mkdir -p "$gate_dir"
+mkfifo "$gate_dir/gate"
+cat >"$gate_dir/empty-trash" <<STUB
+#!/bin/sh
+# empty-trash: test stub that waits on a FIFO
+exec 2>"$gate_dir/stub.err"
+printf '%s\n' "\$*" >"$gate_dir/args"
+timeout 30 cat "$gate_dir/gate" >/dev/null
+echo "stub exit \$?" >&2
+STUB
+chmod +x "$gate_dir/empty-trash"
+printf 'r8\n' >"$WORK_DIR/r8"
+capture timeout 20 env TZ=UTC RM_SAFE_NOW="$T" RM_SAFE_RETENTION_DAYS=30 RM_SAFE_EMPTY_TRASH="$gate_dir/empty-trash" \
+	HOME="$HOME_DIR" XDG_DATA_HOME="$XDG_DIR" PATH="$PATH_BASE" rm-safe "$WORK_DIR/r8"
+detached_rc=$rc
+timeout 10 sh -c 'printf x >"$1"' _ "$gate_dir/gate"
+gate_rc=$?
+if [[ $detached_rc -eq 0 && $gate_rc -eq 0 && $(cat "$gate_dir/args" 2>/dev/null) == --retention ]]; then
+	echo "OK the daily maintainer runs detached; rm-safe never waits for it"
+else
+	printf 'FAIL detached maintainer (rm-safe rc=%s, gate rc=%s, args=%s, stub: %s): %s\n' "$detached_rc" "$gate_rc" \
+		"$(cat "$gate_dir/args" 2>&1)" "$(cat "$gate_dir/stub.err" 2>&1)" "$err" >&2
+	((fails++))
+fi
+
+# Both implementations detach the maintainer with the same snippet, character for character.
+((tests++))
+lua_detach=$(awk '/local detach = \[\[/{on=1; sub(/.*\[\[/, ""); print; next} on && /\]\]/{sub(/\]\].*/, ""); print; exit} on' "$REPO_ROOT/bin/rm-safe")
+bash_detach=$(awk "/^RETENTION_DETACH='/{on=1; sub(/^RETENTION_DETACH='/, \"\"); print; next} on && /'\$/{sub(/'\$/, \"\"); print; exit} on" "$REPO_ROOT/bin/rm-safe.bash")
+if [[ -n $lua_detach && $lua_detach == "$bash_detach" && $lua_detach == *'exec "$0" --retention'* ]]; then
+	echo "OK both implementations detach the maintainer with the same snippet"
+else
+	printf 'FAIL detach snippets differ:\n--- bin/rm-safe\n%s\n--- bin/rm-safe.bash\n%s\n' "$lua_detach" "$bash_detach" >&2
+	((fails++))
+fi
+
+rm_safe_test_summary

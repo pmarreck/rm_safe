@@ -243,6 +243,51 @@ init() {
 	detect_capabilities
 }
 
+# The 30-day Trash and log retention (owner decision 2026-11-30): at most once a day, a run that
+# removes something starts `empty-trash --retention` detached, so no caller waits for it.
+# RM_SAFE_RETENTION_DAYS=0 (or off) turns it off, RM_SAFE_NOW is the test clock,
+# RM_SAFE_RETENTION_FOREGROUND=1 runs it in the foreground (for tests), and RM_SAFE_EMPTY_TRASH
+# names the program (default: empty-trash beside this script, else on PATH).
+maybe_start_retention() {
+	local days=${RM_SAFE_RETENTION_DAYS:-30} now=${RM_SAFE_NOW:-} today stamp et self
+	case $days in 0 | off) return 0 ;; esac
+	[[ -n ${TRASH_BASE_DIR:-} ]] || return 0
+	if [[ -z $now ]]; then
+		today=$(date +%Y-%m-%d)
+	elif [[ $now =~ ^[0-9]+$ ]]; then
+		today=$(date -d "@$now" +%Y-%m-%d 2>/dev/null || date -r "$now" +%Y-%m-%d 2>/dev/null) || return 0
+	else
+		return 0
+	fi
+	stamp="$TRASH_BASE_DIR/.rm-safe-retention-last"
+	[[ -f $stamp && ! -L $stamp && $(<"$stamp") == "$today" ]] && return 0
+	et=${RM_SAFE_EMPTY_TRASH:-}
+	if [[ -z $et ]]; then
+		self=${BASH_SOURCE[0]}
+		self=$(readlink -f -- "$self" 2>/dev/null || printf '%s' "$self")
+		et="${self%/*}/empty-trash"
+		if [[ $self != */* || ! -e $et ]]; then
+			et=$(type -P empty-trash) || return 0
+		fi
+	fi
+	if [[ ${RM_SAFE_RETENTION_FOREGROUND:-} == 1 ]]; then
+		"$et" --retention </dev/null >/dev/null
+	else
+		"$BASH" -c "$RETENTION_DETACH" "$et" &
+	fi
+	return 0
+}
+# Runs "$0" --retention detached from the caller. Besides stdin, stdout and stderr it closes every
+# inherited descriptor: a caller that collects output through other pipes (as `capture` does with
+# 3 and 4) would otherwise wait for the whole maintenance run. Kept identical in bin/rm-safe.
+RETENTION_DETACH='set +f
+exec </dev/null >/dev/null 2>&1
+for fd in /dev/fd/*; do
+	fd=${fd##*/}
+	case $fd in "" | *[!0-9]* | 0 | 1 | 2) ;; *) eval "exec $fd>&-" ;; esac
+done
+exec "$0" --retention'
+
 # --- Helper Functions ---
 
 verbose() {
@@ -1445,6 +1490,12 @@ show_help() {
 		  DARWIN_USER_TEMP_DIR; RM_SAFE_TEMP_DIRS replaces that list) or already
 		  in the Trash.
 
+		Automatic expiry:
+		  Once a day, a run that removes something starts \`empty-trash --retention\`
+		  in the background: Trash entries and log entries older than 30 days are
+		  deleted (logged as EXPIRE). RM_SAFE_RETENTION_DAYS changes the 30; 0 turns
+		  it off.
+
 		Trash location: $base_dir
 		  Files: $file_dir
 		  Info:  $info_dir
@@ -1507,7 +1558,7 @@ show_help() {
 		  rm-safe file.txt             # Move file to trash
 		  rm-safe -r directory/        # Recursively trash directory (atomic)
 		  rm-safe -i *.log            # Interactive removal
-		  rm-safe -vf /etc/config     # Force with verbose output
+		  rm-safe -vf build.log       # Force with verbose output (protected paths are still refused)
 		  rm-safe --undo              # Restore the most recent TRASH_MANUAL
 	EOF
 }
@@ -1853,6 +1904,7 @@ main() {
 
 	# Initialize properly now that we are not testing
 	init
+	maybe_start_retention
 
 	# Export options for functions
 	export FORCE=$(opt_get force)

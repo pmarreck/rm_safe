@@ -103,9 +103,34 @@ before anything is deleted, and nothing is deleted if that log cannot be
 written. It never follows a symlinked Trash or Trash subdirectory, removes a
 symlink entry without its target, keeps rm-safe's own log directory, refuses
 an unknown platform, and without a terminal refuses unless given `--yes`.
+Volume Trashes are used only when `HOME` is your account's own home directory,
+so a test or sandbox with a substituted `HOME` cannot reach them.
 
 **Agents:** use `empty-trash` rather than `rm` to reclaim Trash space, but only
 when the owner asks. It deletes permanently, so ask first.
+
+### Automatic 30-day expiry
+
+**Trash entries, and the rm-safe log entries about them, are deleted
+automatically after 30 days.** Once a day, the first `rm` that removes
+something starts `empty-trash --retention` in the background, fully detached,
+so nothing waits for it. That run deletes, without asking:
+
+- every Trash entry trashed more than 30 days ago, judged by the same dates
+  `--older-than` uses;
+- rm-safe log fragments older than that.
+
+Every expired entry is logged before deletion as an `EXPIRE` line in
+`rm-safe --log`, and the log pruning as `EXPIRE_LOG`. Set
+`RM_SAFE_RETENTION_DAYS` to change the 30 days, or to `0` to turn expiry off.
+It needs no daemon or timer.
+
+Two expiry runs can never damage each other, or a concurrent `--undo`. Each
+entry is first renamed atomically into a private `.rm-safe-expiring.*`
+directory inside its own Trash, and only that directory is deleted. Whichever
+side renames the entry first wins; the other finds it gone. A lock under the
+Trash only saves duplicate work. A lock left by a killed run is taken over,
+and so is its staging directory.
 
 ### Optional upgrades
 
