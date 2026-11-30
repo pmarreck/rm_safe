@@ -9,12 +9,13 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shim_test_lib.bash"
 # Test 6: rmdir shadow moves an empty directory to Trash without deleting it.
 ((tests++))
 rmdir_empty="$test_dir/rmdir empty"
-rmdir_xdg="$test_dir/rmdir-xdg"
-mkdir -p "$rmdir_empty" "$rmdir_xdg"
-XDG_DATA_HOME="$rmdir_xdg" RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
+rmdir_xdg="$test_dir/rmdir-xdg" rmdir_home="$test_dir/rmdir-home"
+rmdir_trash=$(fixture_trash_files "$rmdir_home" "$rmdir_xdg")
+mkdir -p "$rmdir_empty" "$rmdir_xdg" "$rmdir_home"
+HOME="$rmdir_home" XDG_DATA_HOME="$rmdir_xdg" RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
 	RM_SAFE_QUIET=1 PATH="$PATH_SAFE" "$RMDIR_SHIM" "$rmdir_empty" \
 	>"$test_dir/rmdir-out.txt" 2>"$test_dir/rmdir-err.txt"
-if [[ ! -e "$rmdir_empty" && -d "$rmdir_xdg/Trash/files/rmdir empty" ]]; then
+if [[ ! -e "$rmdir_empty" && -d "$rmdir_trash/rmdir empty" ]]; then
 	echo "✓ rmdir shadow moves an empty directory to Trash"
 else
 	echo "✗ rmdir shadow did not move an empty directory to Trash" >&2
@@ -26,12 +27,12 @@ fi
 rmdir_nonempty="$test_dir/rmdir nonempty"
 mkdir -p "$rmdir_nonempty"
 printf 'keep\n' >"$rmdir_nonempty/child"
-XDG_DATA_HOME="$rmdir_xdg" RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
+HOME="$rmdir_home" XDG_DATA_HOME="$rmdir_xdg" RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
 	RM_SAFE_QUIET=1 PATH="$PATH_SAFE" "$RMDIR_SHIM" "$rmdir_nonempty" \
 	>"$test_dir/rmdir-nonempty-out.txt" 2>"$test_dir/rmdir-nonempty-err.txt"
 rmdir_nonempty_rc=$?
 if [[ $rmdir_nonempty_rc -ne 0 && -f "$rmdir_nonempty/child" \
-	&& ! -e "$rmdir_xdg/Trash/files/rmdir nonempty" \
+	&& ! -e "$rmdir_trash/rmdir nonempty" \
 	&& $(grep -c "Directory not empty" "$test_dir/rmdir-nonempty-err.txt") -eq 1 ]]; then
 	echo "✓ rmdir shadow rejects a non-empty directory"
 else
@@ -86,21 +87,22 @@ fi
 # Test 10: find shadow maps a terminal -delete onto the safe per-path action.
 ((tests++))
 find_work="$test_dir/find work"
-find_xdg="$test_dir/find-xdg"
+find_xdg="$test_dir/find-xdg" find_home="$test_dir/find-home"
+find_trash=$(fixture_trash_files "$find_home" "$find_xdg")
 find_purge="$find_work/purge
 file"
 find_keep="$find_work/keep"
-mkdir -p "$find_work" "$find_xdg"
+mkdir -p "$find_work" "$find_xdg" "$find_home"
 printf 'trash me\n' >"$find_purge"
 printf 'keep me\n' >"$find_keep"
 real_find=$(PATH="$PATH_SAFE" type -P find)
-XDG_DATA_HOME="$find_xdg" RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
+HOME="$find_home" XDG_DATA_HOME="$find_xdg" RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
 	RM_SAFE_QUIET=1 REAL_FIND="$real_find" PATH="$PATH_SAFE" \
 	"$FIND_SHIM" "$find_work" -type f -name 'purge*' -delete \
 	>"$test_dir/find-out.txt" 2>"$test_dir/find-err.txt"
 find_delete_rc=$?
 if [[ $find_delete_rc -eq 0 && ! -e "$find_purge" && -f "$find_keep" \
-	&& -f "$find_xdg/Trash/files/${find_purge##*/}" ]]; then
+	&& -f "$find_trash/${find_purge##*/}" ]]; then
 	echo "✓ find shadow trashes a terminal -delete match"
 else
 	echo "✗ find shadow did not safely emulate a terminal -delete" >&2
@@ -146,14 +148,14 @@ find_empty_dir="$find_dirs/empty"
 find_nonempty_dir="$find_dirs/nonempty"
 mkdir -p "$find_empty_dir" "$find_nonempty_dir"
 printf 'keep\n' >"$find_nonempty_dir/child"
-XDG_DATA_HOME="$find_xdg" RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
+HOME="$find_home" XDG_DATA_HOME="$find_xdg" RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
 	RM_SAFE_QUIET=1 REAL_FIND="$real_find" PATH="$PATH_SAFE" \
 	"$FIND_SHIM" "$find_dirs" -type d -delete \
 	>"$test_dir/find-dirs-out.txt" 2>"$test_dir/find-dirs-err.txt"
 find_dirs_rc=$?
 if [[ $find_dirs_rc -ne 0 && ! -e "$find_empty_dir" \
 	&& -f "$find_nonempty_dir/child" \
-	&& -d "$find_xdg/Trash/files/empty" ]]; then
+	&& -d "$find_trash/empty" ]]; then
 	echo "✓ find shadow reports a failed safe deletion"
 else
 	echo "✗ find shadow hid a failed safe deletion" >&2
@@ -218,11 +220,11 @@ fi
 find_none="$test_dir/find none"
 mkdir -p "$find_none/empty-dir" "$test_dir/no-system-bin"
 # A regression that deleted anyway must not reach the developer's Trash.
-REAL_FIND= RM_SAFE_SYSTEM_BIN_DIRS="$test_dir/no-system-bin" XDG_DATA_HOME="$test_dir/find-none-xdg" \
+REAL_FIND= RM_SAFE_SYSTEM_BIN_DIRS="$test_dir/no-system-bin" HOME="$test_dir/find-none-home" XDG_DATA_HOME="$test_dir/find-none-xdg" \
 	PATH="$REPO_ROOT/bin:$NO_LUAJIT_PATH" \
 	"$FIND_SHIM" "$find_none" -type d -name empty-dir -delete >/dev/null 2>"$test_dir/find-none-err.txt"
 find_none_rc=$?
-REAL_FIND= RM_SAFE_SYSTEM_BIN_DIRS="$test_dir/no-system-bin" XDG_DATA_HOME="$test_dir/find-none-xdg" \
+REAL_FIND= RM_SAFE_SYSTEM_BIN_DIRS="$test_dir/no-system-bin" HOME="$test_dir/find-none-home" XDG_DATA_HOME="$test_dir/find-none-xdg" \
 	RM_SAFE_BIN="$REPO_ROOT/bin/rm-safe.bash" \
 	PATH="$NO_LUAJIT_PATH" "$RMDIR_SHIM" "$find_none/empty-dir" >/dev/null 2>"$test_dir/rmdir-none-err.txt"
 rmdir_none_rc=$?

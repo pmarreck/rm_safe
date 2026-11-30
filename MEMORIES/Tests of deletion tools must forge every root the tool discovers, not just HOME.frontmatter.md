@@ -27,3 +27,11 @@ volume-Trash classification and mount checks also discover roots through
   a cutoff centuries back and a system rm that always fails.
 - When a test of a destructive tool runs unexpectedly long, stop and inspect
   what it is touching before rerunning it.
+
+Second instance (same day): the rmdir and find shadow tests set only
+`XDG_DATA_HOME`. On Linux that is the whole Trash location; on macOS the
+Trash is `$HOME/.Trash`, so the shims moved fixtures into the real macOS
+Trash and the assertions, looking in the fixture XDG Trash, failed. GitHub's
+macOS job showed it from 2026-11-08 and nobody looked. Both shared test
+libraries now export a fixture `HOME` and `XDG_DATA_HOME` by default, and
+`fixture_trash_files HOME XDG` names the OS-correct Trash for assertions.

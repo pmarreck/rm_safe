@@ -24,6 +24,15 @@ trap '"$REAL_RM" -rf "$test_dir"' EXIT
 # exercise the Trash, so the temp-directory rule gets an empty zone of its own.
 mkdir -p "$test_dir/temp-zone"
 export RM_SAFE_TEMP_DIRS="$test_dir/temp-zone"
+# No suite may reach a real Trash: macOS keeps it under HOME, Linux under XDG_DATA_HOME, so both
+# default to fixtures; a test that needs its own passes them per call. (A test that set only
+# XDG_DATA_HOME once trashed its fixtures into the real macOS Trash.)
+export HOME="$test_dir/home" XDG_DATA_HOME="$test_dir/xdg"
+mkdir -p "$HOME" "$XDG_DATA_HOME"
+# The Trash files directory rm-safe uses on this OS for HOME=$1 and XDG_DATA_HOME=$2.
+fixture_trash_files() {
+	if [[ $(uname) == Darwin ]]; then printf '%s\n' "$1/.Trash/files"; else printf '%s\n' "$2/Trash/files"; fi
+}
 # No daily retention maintainer may start in the background and race a suite's assertions.
 export RM_SAFE_RETENTION_DAYS=0
 # No suite may see the host's volumes: an empty mount table, and a volumes directory that cannot

@@ -44,6 +44,9 @@ HOST_PATH="$PATH"
 PATH_BASE="$BIN_DIR:$BASH_DIR:$REPO_ROOT/bin:$HOST_PATH"
 
 mkdir -p "$HOME_DIR" "$XDG_DIR" "$WORK_DIR" "$BIN_DIR"
+# No suite may reach a real Trash, even through a call that forgets to pass HOME and
+# XDG_DATA_HOME: macOS keeps the Trash under HOME, Linux under XDG_DATA_HOME.
+export HOME="$HOME_DIR" XDG_DATA_HOME="$XDG_DIR"
 
 # Select the implementation under test. RM_SAFE_BIN (absolute path) wins;
 # default is the luajit impl. We expose it as $BIN_DIR/rm-safe, and $BIN_DIR
