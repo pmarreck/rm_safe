@@ -107,6 +107,7 @@
               cp bin/dd $out/bin/dd
               cp bin/unlink $out/bin/unlink
               cp bin/empty-trash $out/bin/empty-trash
+              cp bin/empty-trash-logs.bash $out/bin/empty-trash-logs.bash
               makeWrapper ${pkgs.luajit}/bin/luajit $out/bin/rm-safe \
                 --add-flags $out/bin/rm-safe-luajit \
                 --prefix PATH : ${lib.makeBinPath runtimeDeps}

@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+
+# Actual deletions retire their tracking fragments; kept data and infrastructure
+# retain their bytes and identities. All roots and the clock are private fixtures.
+SHIM_TEST_NAME=empty-trash-tracking-test
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shim_test_lib.bash"
+source "$REPO_ROOT/bin/test/capture.bash"
+out="" err="" rc=""
+EMPTY_TRASH="$REPO_ROOT/bin/empty-trash"
+stub_dir="$test_dir/stubs"
+mkdir -p "$stub_dir" || exit 1
+printf '#!/bin/sh\necho Linux\n' > "$stub_dir/uname"
+chmod +x "$stub_dir/uname"
+fixture() {
+  fx="$test_dir/$1" home="$test_dir/$1/home" xdg="$test_dir/$1/xdg"
+  trash="$xdg/Trash" logs="$xdg/Trash/rm-safe-log"
+  mkdir -p "$home" "$trash/files" "$trash/info" "$logs/days/2020-01-02" "$fx/original" || exit 1
+}
+entry() {
+  printf '%s\n' "$1" > "$trash/files/$1"
+  printf '[Trash Info]\nPath=%s/original/%s\nDeletionDate=%s\n' "$fx" "$2" "$3" > "$trash/info/$1.trashinfo"
+}
+record() {
+  printf '%s\tu\t%s\t%s/original/%s\t%s\t\n' "$2" "$3" "$fx" "$4" "$5" > "$1"
+}
+run_et() {
+  capture env HOME="$home" XDG_DATA_HOME="$xdg" PATH="$stub_dir:$PATH_SAFE" \
+    RM_SAFE_MOUNTS_FILE=/dev/null RM_SAFE_VOLUMES_DIR=/dev/null/none \
+    RM_SAFE_NOW=1800000000 TZ=UTC REAL_RM="$REAL_RM" "$EMPTY_TRASH" "$@"
+}
+
+((tests++))
+fixture selected
+entry old old 2020-01-02T03:04:05
+entry young young 2027-01-14T03:04:05
+entry excluded excluded 2020-01-02T03:04:05
+mkdir -p "$logs/days/2027-01-10"
+old_log="$logs/days/2027-01-10/1799547845000000000-old"
+kept_log="$logs/1799880000000000000-young"
+excluded_log="$logs/1577934245000000001-excluded"
+# Selection follows the entry's DeletionDate, even if tracking was rebuilt later.
+record "$old_log" 2027-01-10T03:04:05Z TRASH_MANUAL old "$trash/files/old"
+record "$kept_log" 2027-01-14T03:04:05Z TRASH_MANUAL young "$trash/files/young"
+record "$excluded_log" 2020-01-02T03:04:05Z TRASH_MANUAL excluded "$trash/files/excluded"
+kept_bytes=$(cat "$kept_log") excluded_bytes=$(cat "$excluded_log")
+structure_ids() {
+  stat -c '%d:%i:%a' -- "$trash" "$trash/files" "$trash/info" "$logs" "$logs/days" 2>/dev/null ||
+    stat -f '%d:%i:%Lp' "$trash" "$trash/files" "$trash/info" "$logs" "$logs/days"
+}
+structure_before=$(structure_ids)
+run_et --dry-run --older-than=30 --match=old
+[[ $rc -eq 0 && -f $old_log && -f $trash/files/old ]] || { echo 'FAIL tracking dry run mutated state' >&2; ((fails++)); }
+run_et --yes --older-than=30 --match=old
+if [[ $rc -eq 0 && ! -e $trash/files/old && ! -e $trash/info/old.trashinfo && ! -e $old_log &&
+  -f $trash/files/young && -f $trash/files/excluded && $(cat "$kept_log") == "$kept_bytes" && $(cat "$excluded_log") == "$excluded_bytes" &&
+  -d $trash/files && -d $trash/info && -d ${old_log%/*} && $(structure_ids) == "$structure_before" ]] && grep -rqs EMPTY_TRASH "$logs"; then
+  echo 'OK age/match cleanup retires only deleted-entry history and preserves infrastructure'
+else
+  printf 'FAIL selective tracking cleanup (rc=%s): %s\n' "$rc" "$err" >&2; ((fails++))
+fi
+capture env HOME="$home" XDG_DATA_HOME="$xdg" PATH="$stub_dir:$PATH_SAFE" "$REPO_ROOT/bin/rm-safe" --undo
+((tests++))
+if [[ $rc -eq 0 && -f $fx/original/young && ! -e $trash/files/young ]]; then
+  echo 'OK preserved history still restores the remaining entry through rm-safe --undo'
+else
+  printf 'FAIL remaining undo (rc=%s): %s\n' "$rc" "$err" >&2; ((fails++))
+fi
+
+((tests++))
+fixture duplicate-origin
+entry old same 2020-01-02T03:04:05
+entry young same 2027-01-14T03:04:05
+entry sole sole 2020-01-02T03:04:05
+record "$logs/manual-old" 2020-01-02T03:04:05Z TRASH_MANUAL same "$trash/files/old"
+record "$logs/manual-young" 2027-01-14T03:04:05Z TRASH_MANUAL same "$trash/files/young"
+record "$logs/gio-ambiguous" 2020-01-02T03:04:05Z TRASH_GIO same N/A
+record "$logs/gio-sole" 2020-01-02T03:04:05Z TRASH_GIO sole N/A
+run_et --yes --older-than=30
+if [[ $rc -eq 0 && ! -e $logs/manual-old && ! -e $logs/gio-sole && -f $logs/manual-young && -f $logs/gio-ambiguous && -f $trash/files/young ]]; then
+  echo 'OK exact Trash identities retire independently; ambiguous source-only history stays'
+else
+  printf 'FAIL duplicate-origin history (rc=%s): %s\n' "$rc" "$err" >&2; ((fails++))
+fi
+
+((tests++))
+fixture failed-purge
+entry old old 2020-01-02T03:04:05
+entry old2 old2 2020-01-02T03:04:05
+record "$logs/old" 2020-01-02T03:04:05Z TRASH_MANUAL old "$trash/files/old"
+record "$logs/old2" 2020-01-02T03:04:05Z TRASH_MANUAL old2 "$trash/files/old2"
+cat > "$stub_dir/failing-rm" <<'STUB'
+#!/bin/sh
+for arg; do case $arg in */.rm-safe-expiring.*) exit 1 ;; esac; done
+exec "$TRACKING_REAL_RM" "$@"
+STUB
+chmod +x "$stub_dir/failing-rm"
+export TRACKING_REAL_RM="$REAL_RM"
+saved_rm=$REAL_RM REAL_RM="$stub_dir/failing-rm"
+run_et --yes --older-than=30
+REAL_RM=$saved_rm
+staged_payload=$(find "$trash" -path '*/.rm-safe-expiring.*/*' -type f -print)
+if [[ $rc -ne 0 && -n $staged_payload && -f $logs/old && -f $logs/old2 &&
+  -f $trash/info/old.trashinfo && -f $trash/info/old2.trashinfo && $err == *'deleted 0 of 2 item(s)'* ]]; then
+  echo 'OK a failed purge retains the payload metadata and tracking history'
+else
+  printf 'FAIL failed-purge tracking (rc=%s): %s\n' "$rc" "$err" >&2; ((fails++))
+fi
+
+((tests++))
+fixture ambiguous
+entry old old 2020-01-02T03:04:05
+entry young young 2027-01-14T03:04:05
+record "$logs/mixed" 2020-01-02T03:04:05Z TRASH_MANUAL old "$trash/files/old"
+record "$logs/kept-row" 2027-01-14T03:04:05Z TRASH_MANUAL young "$trash/files/young"
+cat "$logs/kept-row" >> "$logs/mixed"
+printf 'unrecognized legacy record\n' > "$logs/opaque"
+record "$logs/reused-name" 2027-01-15T08:00:00Z TRASH_MANUAL old "$trash/files/old"
+mixed_bytes=$(cat "$logs/mixed") opaque_bytes=$(cat "$logs/opaque")
+run_et --yes --older-than=30
+if [[ $rc -eq 0 && ! -e $trash/files/old && $(cat "$logs/mixed") == "$mixed_bytes" &&
+  $(cat "$logs/opaque") == "$opaque_bytes" && -f $logs/reused-name ]]; then
+  echo 'OK mixed/unknown history and newer records at a reused Trash path remain intact'
+else
+  printf 'FAIL conservative tracking cleanup (rc=%s): %s\n' "$rc" "$err" >&2; ((fails++))
+fi
+
+((tests++))
+fixture log-link
+entry old old 2020-01-02T03:04:05
+mkdir -p "$fx/outside"
+printf 'precious\n' > "$fx/outside/precious"
+ln -s "$fx/outside" "$logs/days/2027-01-15"
+run_et --yes --older-than=30
+if [[ $rc -ne 0 && -f $trash/files/old && $(cat "$fx/outside/precious") == precious && $(ls -A "$fx/outside") == precious ]]; then
+  echo 'OK linked log infrastructure refuses deletion and preserves its target'
+else
+  printf 'FAIL linked log infrastructure (rc=%s): %s\n' "$rc" "$err" >&2; ((fails++))
+fi
+
+((tests++))
+fixture command-link
+entry old old 2020-01-02T03:04:05
+record "$logs/old" 2020-01-02T03:04:05Z TRASH_MANUAL old "$trash/files/old"
+ln -s "$EMPTY_TRASH" "$stub_dir/linked-empty-trash"
+saved_et=$EMPTY_TRASH EMPTY_TRASH="$stub_dir/linked-empty-trash"
+run_et --yes --older-than=30
+EMPTY_TRASH=$saved_et
+if [[ $rc -eq 0 && ! -e $logs/old && ! -e $trash/files/old ]]; then
+  echo 'OK a symlink-installed command finds its tracking helper'
+else
+  printf 'FAIL linked command tracking (rc=%s): %s\n' "$rc" "$err" >&2; ((fails++))
+fi
+
+# A large fragment set still loads the identity inventory once, not once per
+# ARG_MAX batch. Count the actual external awk calls rather than elapsed time.
+((tests++))
+fixture many-fragments
+entry old old 2020-01-02T03:04:05
+for ((i = 0; i < 2048; i++)); do
+  record "$logs/old-$i" 2020-01-02T03:04:05Z TRASH_MANUAL old "$trash/files/old"
+done
+export TRACKING_AWK=$(command -v awk) TRACKING_AWK_CALLS="$fx/awk-calls"
+: > "$TRACKING_AWK_CALLS"
+cat > "$stub_dir/awk" <<'STUB'
+#!/bin/sh
+printf 'call\n' >> "$TRACKING_AWK_CALLS"
+exec "$TRACKING_AWK" "$@"
+STUB
+chmod +x "$stub_dir/awk"
+run_et --yes --older-than=30
+if [[ $rc -eq 0 && $(wc -l < "$TRACKING_AWK_CALLS") -eq 1 &&
+  -z $(find "$logs" -name 'old-*' -type f -print) ]]; then
+  echo 'OK 2048 tracking fragments retire in one identity-aware awk pass'
+else
+  printf 'FAIL batched tracking cleanup (rc=%s): %s\n' "$rc" "$err" >&2; ((fails++))
+fi
+
+shim_test_summary

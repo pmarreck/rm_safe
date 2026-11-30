@@ -106,6 +106,14 @@ an unknown platform, and without a terminal refuses unless given `--yes`.
 Volume Trashes are used only when `HOME` is your account's own home directory,
 so a test or sandbox with a substituted `HOME` cannot reach them.
 
+Manual deletion also retires the old per-action tracking fragments belonging
+to entries it actually deleted, including with `--older-than` and `--match`.
+Entries that remain keep their records and undo history. The Trash, `files/`,
+`info/`, log directory and day-shard structure stay in place; the deletion and
+tracking cleanup receive fresh audit records. Failed purges retain their
+metadata and history. Ambiguous source-only records and mixed or unrecognized
+legacy fragments are preserved rather than discarding unrelated history.
+
 **Agents:** use `empty-trash` rather than `rm` to reclaim Trash space, but only
 when the owner asks. It deletes permanently, so ask first.
 
