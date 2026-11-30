@@ -99,7 +99,8 @@ Files
 - `bin/find` — wrapper shim: passes ordinary searches to real find; rewrites the accepted terminal `-delete` form into NUL-delimited safe Trash moves and reports any failed deletion.
 - `bin/truncate` — wrapper shim: forecasts shrinking existing regular files and requires `--confirm`; it then delegates unchanged to real `truncate` with that private switch removed.
 - `bin/dd` — wrapper shim: forecasts writes to an existing `of=` target and requires `--confirm`; it then delegates unchanged to real `dd` with that private switch removed.
-- `bin/test/rm-safe_test` — log, temp-directory zone, notices, undo/restore and picker tests.
+- `bin/test/rm-safe_test` — log, undo/restore and picker tests.
+- `bin/test/rm-safe_zones_test` — outright deletion (temp directories, entries already in a Trash) and the stderr notice.
 - `bin/test/rm-safe_atomicity_test` — concurrent, occupied-name and cross-device Trash placement/restore.
 - `bin/test/rm_override_test` — rm shim tests; `find_shim_test` and `resize_shim_test` cover the rmdir/find and truncate/dd shadows.
 - `bin/test/impl-suites` and `bin/test/shim-suites` run every suite that sources `rm_safe_test_lib.bash` or `shim_test_lib.bash`.
@@ -195,7 +196,7 @@ Testing
 - Run all lanes (luajit / bash-4+ / bash-3.2): `bin/test/run-all`. The bash 3.2 lane runs `rm-safe.bash` and every shim under bash 3.2, as macOS `/bin/bash` would. macOS supplies that bash; elsewhere the flake builds GNU bash 3.2.57 (`nix build .#bash32`), which the Nix check and devShell name in `RM_SAFE_BASH32` and a plain run builds itself. Without a bash 3.2 the lane fails rather than skips.
 - Shims: `bin/test/rm_override_test`, `find_shim_test`, `resize_shim_test` (all: `bin/test/shim-suites`)
 - Main tool: `bin/rm-safe --test`
-- Undo/restore: `bin/test/rm-safe_test`, `bin/test/rm-safe_atomicity_test` (all: `bin/test/impl-suites`)
+- Undo/restore and outright deletion: `bin/test/rm-safe_test`, `bin/test/rm-safe_zones_test`, `bin/test/rm-safe_atomicity_test` (all: `bin/test/impl-suites`)
 
 License
 - MIT (see LICENSE)

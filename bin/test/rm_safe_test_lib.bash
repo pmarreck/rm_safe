@@ -10,6 +10,8 @@ skips=0
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$REPO_ROOT/bin/test/capture.bash"
+# capture() fills out/err/rc only when its caller has declared them; suites call it at top level.
+out="" err="" rc=""
 
 # Portable temp-dir creation (GNU --tmpdir is unavailable on BSD mktemp).
 _mk_tmpdir() { # $1 = name prefix
