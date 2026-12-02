@@ -4,9 +4,9 @@ Open work in priority order. Completed items retire to docs/PLAN_LOG.md; backgro
 
 ## Active
 
+- [x] Fix Ctrl+C cancellation and false-success tracking: LuaJIT decodes signal termination and aborts before fallback/logging; Bash traps deferred SIGINT; real foreground-PTY checks pass for both backends, completed moves, normal success and fallback; full Linux/macOS suites pass all six lanes, including Bash 3.2 and detached retention. (done 2026-12-02 16:15 EST; commit 30afc35)
 
 
-- [x] Narrow protection: entries inside /var/cache, /var/log and /var/tmp go to the Trash like anything else (the directories themselves, /var/lib, /etc, /usr and /nix/store stay protected); protect macOS's /private/etc and /private/var aliases, which lexical matching missed; the -f refusal names the real ways out; RM_SAFE_SYSTEM_ROOT test seam so all of it is tested on fixtures. Both implementations. (done 2026-11-30 01:08 EST)
 - [x] Add a cross-platform (macOS, Linux) empty-trash command so agents never rm the Trash (Peter 2026-11-29, via the orchestrator): home and volume Trashes, logged targets, --dry-run, optional --older-than, no symlink following, fixture-only tests; docs say agents ask Peter before running it. (done 2026-11-30 01:12 EST)
 - [x] May agents run empty-trash unprompted? Answer: no; agents run it only when Peter asks (Peter, 2026-11-30, via the orchestrator). The README's "ask first" wording stands, and the canonical agent brief says the same. (done 2026-11-30 13:22 EST)
 - [x] Should rm-safe-log, which grows without bound (an earlier note measured 178 MB), be pruned? Answer: yes, with the Trash: log entries and the Trash entries they reference are discarded after 30 days, checked at most once a day by a process a normal rm-safe run forks; no daemon (Peter, 2026-11-30, via the orchestrator). (done 2026-11-30 13:34 EST)
@@ -25,6 +25,8 @@ Open work in priority order. Completed items retire to docs/PLAN_LOG.md; backgro
 
 ## Follow-ups
 
+- [ ] Review held inbox suggestions for link-count selection, original-path filtering, streamed dry-run feedback and machine-readable output; owner: rm_safe; blocker: your explicit inbox hold; next action: reconcile the two forwarded suggestion notes when you release the hold; tracking cleanup is already delivered in 7b34bc9.
+- [ ] Reconcile the four held cleanup-status notes with the existing storage investigation; owner: rm_safe; blocker: your explicit inbox hold; next action: retain the final verified 372-target completion as superseding the earlier stalled collectors, with no further copy cleanup.
 
 
 ## Recently completed
