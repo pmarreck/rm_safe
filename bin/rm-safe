@@ -210,7 +210,15 @@ end
 local function shell_status(cmd)
 	local rc = os.execute(cmd)
 	if type(rc) == "number" then
-		return math.floor(rc / 256)
+		if rc < 0 then return 1 end -- system() could not start or wait for its shell.
+		-- LuaJIT returns a POSIX wait status, not just an exit code. system()
+		-- ignores SIGINT/SIGQUIT in this process while the foreground child runs;
+		-- propagate its interruption before any fallback, success log or next item.
+		local signal = rc % 128
+		local code = signal ~= 0 and (128 + signal) or (math.floor(rc / 256) % 256)
+		-- A shell/helper can catch the signal and report 128+signal as an exit.
+		if code == 130 or code == 131 then exit_with(code) end
+		return code
 	end
 	if rc == true then
 		return 0

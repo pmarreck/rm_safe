@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+
+# Real terminal-generated signals, not an exit-code-only helper simulation.
+# PTY readiness is the synchronization barrier; no timing sleeps or retries.
+RM_SAFE_TEST_NAME=rm-safe-interrupt-test
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rm_safe_test_lib.bash"
+command -v expect >/dev/null || { echo 'FAIL expect is required' >&2; exit 1; }
+
+# Exercise external backends on either host OS, with only fixture Trash roots.
+printf '#!/bin/sh\nprintf "Linux\\n"\n' > "$BIN_DIR/uname"
+chmod +x "$BIN_DIR/uname"
+TRASH_BASE="$XDG_DIR/Trash"
+TRASH_FILES="$TRASH_BASE/files" TRASH_INFO="$TRASH_BASE/info" LOG_DIR="$TRASH_BASE/rm-safe-log"
+export INTERRUPT_TRASH="$TRASH_FILES" INTERRUPT_CALLS="$TEST_DIR/helper-calls"
+cat > "$BIN_DIR/gio" <<'HELPER'
+#!/bin/sh
+backend=${0##*/}
+for item; do :; done
+name=${item##*/}
+printf '%s:%s\n' "$backend" "$name" >> "$INTERRUPT_CALLS"
+[ "$backend" = "$INTERRUPT_BACKEND" ] || exit 1
+case $name in
+  completed|normal) exec mv -- "$item" "$INTERRUPT_TRASH/$name" ;;
+  ordinary-failure) exit 1 ;;
+  blocked)
+    # Exit 130 models a helper that catches SIGINT; default disposition
+    # exercises waitpid's signal bits through system() and its shell.
+    if [ "$INTERRUPT_HANDLER" = catch ]; then trap 'exit 130' INT; else trap - INT; fi
+    printf 'HELPER_READY\n'
+    read -r reply
+    exit 1 ;;
+  *) exit 1 ;;
+esac
+HELPER
+cp "$BIN_DIR/gio" "$BIN_DIR/trash-put"
+chmod +x "$BIN_DIR/gio" "$BIN_DIR/trash-put"
+
+cat > "$TEST_DIR/interrupt.exp" <<'EXPECT'
+set timeout 10
+log_user 0
+spawn -noecho rm-safe -- {*}$argv
+expect {
+  "HELPER_READY" { send -- "\003" }
+  eof { puts stderr "helper never reached the readiness barrier"; catch {wait}; exit 125 }
+  timeout { puts stderr "helper did not become ready"; close; catch {wait}; exit 124 }
+}
+expect {
+  eof {}
+  timeout { puts stderr "interrupted command did not exit"; close; catch {wait}; exit 124 }
+}
+set result [wait]
+if {[lindex $result 2] != 0} { puts stderr $result; exit 125 }
+if {[llength $result] > 4 && [lindex $result 4] eq "CHILDKILLED"} {
+  if {[lindex $result 5] eq "SIGINT"} { exit 130 }
+  puts stderr $result; exit 125
+}
+exit [lindex $result 3]
+EXPECT
+
+for backend in gio trash-put; do
+  export INTERRUPT_BACKEND=$backend
+  for handler in default catch; do
+    export INTERRUPT_HANDLER=$handler
+    reset_trash
+    : > "$INTERRUPT_CALLS"
+    for name in completed blocked later; do printf '%s\n' "$name" > "$WORK_DIR/$name"; done
+    capture env PATH="$PATH_BASE" expect "$TEST_DIR/interrupt.exp" \
+      "$WORK_DIR/completed" "$WORK_DIR/blocked" "$WORK_DIR/later"
+    history=$(read_all_logs)
+    ((tests++))
+    if [[ $rc -eq 130 && ! -e $WORK_DIR/completed && $(cat "$TRASH_FILES/completed") == completed &&
+      $(cat "$WORK_DIR/blocked" 2>/dev/null) == blocked && $(cat "$WORK_DIR/later" 2>/dev/null) == later ]] &&
+      ! grep -q ':later$' "$INTERRUPT_CALLS" &&
+      ! printf '%s\n' "$history" | grep -qE '/(blocked|later)([[:space:]]|$)' &&
+      [[ $(printf '%s\n' "$history" | grep -c TRASH_) -eq 1 ]]; then
+      echo "OK Ctrl+C stops $backend ($handler), preserves prior moves and never logs a false success"
+    else
+      printf 'FAIL Ctrl+C %s (%s), rc=%s: %s\nhelper calls:\n%s\nhistory:\n%s\n' \
+        "$backend" "$handler" "$rc" "$err" "$(cat "$INTERRUPT_CALLS")" "$history" >&2
+      ((fails++))
+    fi
+  done
+
+  reset_trash
+  : > "$INTERRUPT_CALLS"
+  printf 'normal\n' > "$WORK_DIR/normal"
+  run_cmd "$WORK_DIR/normal"
+  ((tests++))
+  if [[ $RM_RC -eq 0 && ! -e $WORK_DIR/normal && $(cat "$TRASH_FILES/normal") == normal ]] &&
+    read_all_logs | grep -q "TRASH_$(if [[ $backend == gio ]]; then echo GIO; else echo TRASHPUT; fi)"; then
+    echo "OK $backend normal success still moves and logs the operand"
+  else echo "FAIL $backend normal success: $RM_RC $RM_ERR" >&2; ((fails++)); fi
+done
+
+reset_trash
+: > "$INTERRUPT_CALLS"
+printf 'fallback\n' > "$WORK_DIR/ordinary-failure"
+run_cmd "$WORK_DIR/ordinary-failure"
+((tests++))
+if [[ $RM_RC -eq 0 && ! -e $WORK_DIR/ordinary-failure && $(cat "$TRASH_FILES/ordinary-failure") == fallback ]] &&
+  read_all_logs | grep -q TRASH_MANUAL; then
+  echo 'OK ordinary helper failure still falls back to manual placement'
+else echo "FAIL ordinary fallback: $RM_RC $RM_ERR" >&2; ((fails++)); fi
+
+rm_safe_test_summary

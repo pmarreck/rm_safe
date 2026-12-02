@@ -20,6 +20,7 @@ Features
 - Accepts GNU rm's `--one-file-system` and `--preserve-root[=all]`, which scripts written for coreutils pass. `/` is never removed, even with `-f`. `--preserve-root=all` refuses an operand that is a mount point, and `--one-file-system` refuses a directory that has another file system mounted inside it; where GNU rm would skip just that subtree, rm-safe leaves the whole operand alone and exits non-zero. Both read the mount table (`/proc/mounts`, or `mount` on macOS) and refuse when it cannot be read. `--no-preserve-root` and unknown options are refused by name.
 - Works with sudo via a wrapper, not shell aliases.
 - Restores manual trash entries with `--undo` or `--undo-picker` (gum or fzf).
+- Ctrl+C during a foreground Trash helper stops the command with status 130 before fallback or another operand. Interrupted helpers receive no successful-move record; already-completed moves and their records remain intact.
 - Empties the Trash on macOS and Linux with `empty-trash`, so nobody has to `rm` it (see [Emptying the Trash](#emptying-the-trash)).
 - Prints the Trash action log, newest first, with `--log`, or only the newest N entries with `--log=N`. A plain `--log` refuses a log of more than 10,000 entries (`RM_SAFE_LOG_LIMIT` changes the limit).
 - Built-in test suite: `bin/rm-safe --test`.

@@ -1801,6 +1801,9 @@ run_tests() {
 
 # --- Main ---
 main() {
+	# Bash otherwise resumes after a helper catches Ctrl+C and exits 130.
+	# Run the deferred trap before fallback, a success log, or another operand.
+	trap 'exit 130' INT
 	local undo_mode=""
 	local undo_offset_arg=""
 	if [[ "${1:-}" == --log || "${1:-}" == --log=* ]]; then
