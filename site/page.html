@@ -50,22 +50,24 @@
         </div>
       </div>
       <div class="console">
-        <div class="terminal-title"><span>/demo/</span><button id="engine" type="button" hidden>Show text</button></div>
+        <div class="terminal-title"><span id="cwd">/demo/</span><button id="engine" type="button" hidden>Show text</button></div>
         <div class="screen">
           <pre id="welcome"><b>$</b> ls
-draft.txt
+draft.txt   field notes.txt
+notes/      Trash/
 
 <b>$</b> cat draft.txt
 Meet at the lighthouse.</pre>
-          <pre id="transcript" role="log" aria-label="Command history"></pre>
+          <pre id="transcript" tabindex="0" role="log" aria-label="Command history"></pre>
           <div id="tty" aria-hidden="true" inert hidden></div>
         </div>
         <form id="prompt" autocomplete="off">
           <label for="command">$</label>
-          <input id="command" aria-label="Demo command" aria-describedby="hint" maxlength="96" autocapitalize="off" spellcheck="false" autocorrect="off">
+          <input id="command" aria-label="Demo command" aria-describedby="hint" maxlength="256" autocapitalize="off" spellcheck="false" autocorrect="off">
           <button type="submit">Run ↵</button>
         </form>
-        <div id="hint">Press Run for the suggestion or type <b>help</b> at <b>$</b>.</div>
+        <div id="choices"></div>
+        <div id="hint">Press Run or try <button data-command="rm-safe --help">rm-safe --help</button> · <button data-command="tree Trash">tree Trash</button> · <button data-command="rm-safe --undo-picker">--undo-picker</button></div>
       </div>
     </div>
     <div id="actions">
@@ -74,8 +76,37 @@ Meet at the lighthouse.</pre>
       <button><i>03</i>Undo</button>
       <button><i>04</i>Read file</button>
     </div>
-    <p class="note">Only a sample file lives in this tab. No shell, disk access or saved history. <a href="#runtime">How it works</a></p>
+    <p class="note"><a href="#trash">Inspect the Trash ↓</a> · Sample files only. No shell or disk access. <a href="#runtime">How it works</a></p>
   </section>
+  <section id="trash" hidden aria-labelledby="inside">
+    <div class="bar">
+      <h2 id="inside">Inside the Trash</h2><span class="tag" id="count"></span>
+      <a href="#demo">Terminal ↑</a>
+    </div>
+    <p>Pick a sample, move it, then open its file and matching <code>.trashinfo</code> record. Undo removes both from the Trash and leaves an audit trail.</p>
+    <div class="tools">
+      <select id="sample" aria-label="Sample to move">
+        <option>draft.txt</option>
+        <option>field notes.txt</option>
+        <option value="notes">notes/</option>
+      </select>
+      <button id="send-sample">Move to Trash</button>
+      <button id="recover">Undo</button>
+    </div>
+    <div class="browser">
+      <div class="tree">
+        <div class="root">/demo/Trash/</div>
+        <div id="entries" role="group" aria-label="Inspect Trash files"></div>
+      </div>
+      <div class="viewer" aria-live="polite">
+        <h3 id="path"></h3>
+        <pre id="bytes"></pre>
+        <p id="description"></p>
+        <dl id="fields"></dl>
+      </div>
+    </div>
+  </section>
+  <p class="guide">The <a href="https://specifications.freedesktop.org/trash/latest/">XDG Trash specification</a> pairs <code>files/</code> with <code>info/</code> under <code>$XDG_DATA_HOME/Trash</code>. A whole directory gets one record. The demo sets <code>XDG_DATA_HOME=/demo</code>. The separate <code>rm-safe-log/</code> directory belongs to rm-safe.</p>
   <section id="example">
     <div><h2>Check before you undo</h2>
       <p>@@LIMITS@@</p>
@@ -86,14 +117,15 @@ Meet at the lighthouse.</pre>
   <p class="warning">@@WARNING@@</p>
   <details id="runtime">
     <summary>How it works and licenses</summary>
-    <p>Ghostty’s terminal parser runs locally in WebAssembly. JavaScript simulates a manual move and restore for one file. The log shows the last eight actions with abbreviated paths. Commands match a fixed list, including the exact log filter above. Reset clears the file state and history.</p>
-    <p>The installed CLI uses LuaJIT with native filesystem calls or Bash. This page cannot run either implementation. It omits helper programs, permission checks, collisions and automatic expiry. Without WebAssembly, the same controls use plain text. Without JavaScript, the example remains readable.</p>
+    <p>Ghostty’s terminal parser runs locally in WebAssembly. JavaScript simulates the manual backend on one volume with a fixed clock. It keeps eight recent actions. Use <code>ls</code>, <code>tree</code>, <code>cd</code>, <code>pwd</code> and <code>cat</code> to explore. Only the exact log filter above supports a pipe. Reset clears the sample state and command history.</p>
+    <p>The installed CLI uses LuaJIT with native filesystem calls or Bash. This page cannot run either implementation. Help and About come from the native CLI at build time. In the demo, <code>--test</code> runs three checks on a fresh simulation. The picker uses numbers. There are no mounts, permission changes, helper programs, collisions, permanent deletes or automatic expiry. Without WebAssembly, the same controls use plain text. Without JavaScript, the example remains readable.</p>
     <pre>@@LICENSE@@</pre>
   </details>
 </main>
 <footer><span>rm-safe · @@VERSION@@</span><a href="https://github.com/pmarreck/rm_safe/blob/yolo/docs/reference.md">Command reference ↗</a></footer>
 <script>@@GHOSTTY@@</script>
-<script type="module">document.getElementById("scene").innerHTML = @@SCENE@@
+<script type="module">const cliText = @@CLI@@
+document.getElementById("scene").innerHTML = @@SCENE@@
 @@APP@@</script>
 </body>
 </html>

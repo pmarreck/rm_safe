@@ -18,7 +18,13 @@ const meta = {schema:1, kind:'guide', title:'rm-safe', language:'en', revision:r
 const scene = read("site/scene.svg")
 const [title, intro] = lead.split(" on macOS and Linux. ")
 assert.ok(title.endsWith("undo") && intro)
+const cli = {
+  help:read('help.txt').replaceAll('/demo/.Trash','/demo/Trash').trimEnd(),
+  about:read('about.txt').trimEnd()
+}
+assert.ok(cli.help.includes('Trash location: /demo/Trash'))
 const pieces = {
+  CLI:json(cli),
   WARNING:escape(md.split('**Permanent deletion.** ')[1].split('\n')[0]).replace(/`([^`]+)`/g, '<code>$1</code>'),
   TITLE:escape(title).replace('`rm`','<span>rm</span>').replace(/undo$/, '<em>undo.</em>'),
   LEAD:escape(intro).replace(/`([^`]+)`/g, '<code>$1</code>'),
@@ -26,7 +32,7 @@ const pieces = {
   CONSOLE:escape(example), META:json(meta), VERSION:version,
   CSS:read('site/style.css'), SCENE:json(scene),
   GHOSTTY:read(ghostty + '/dist/ghostty-web.umd.cjs'),
-  APP:['files','demo','terminal','app'].map(name => read('site/' + name + '.mjs')
+  APP:['files','options','demo','terminal','inspector','app'].map(name => read('site/' + name + '.mjs')
     .replace(/^import .*$/gm, '').replace(/^export /gm,'')).join('\n'),
   LICENSE:escape([read('LICENSE'), read(ghostty + '/LICENSE'), read('site/Ghostty-LICENSE')].join('\n'))
 }

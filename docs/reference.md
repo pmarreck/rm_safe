@@ -58,6 +58,19 @@ sets `REAL_FIND` automatically. A nonstandard manual installation should set
 `RM_SAFE_SYSTEM_BIN_DIRS` (colon-separated) replaces that list for the `find`
 and `rmdir` shadows.
 
+## Inside the Trash
+
+On Linux the built-in backend uses `$XDG_DATA_HOME/Trash` (by default
+`~/.local/share/Trash`). Move `field notes.txt` and you can see its contents
+in `files/field notes.txt`. Its partner, `info/field notes.txt.trashinfo`,
+starts with `[Trash Info]`. The original path uses URL escaping (`%20` for a
+space), and `DeletionDate` uses local time. A directory gets one record for
+the whole tree. See the [XDG Trash specification](https://specifications.freedesktop.org/trash/latest/).
+
+Undo moves the item back and removes its metadata. The separate
+`rm-safe-log/` directory keeps both actions with UTC timestamps.
+[Inspect a sample move and undo](https://pmarreck.github.io/rm_safe/README.html#trash).
+
 ## Emptying the Trash
 
 `empty-trash` permanently deletes what is in your Trash, on macOS and Linux

@@ -7,7 +7,7 @@ rm-safe
 <!-- lead -->
 Give `rm` an undo on macOS and Linux. The rm-safe shell wrappers move ordinary files and directories to the Trash. Inspect the log and restore a manual move without overwriting a newer file.
 
-[Try moving and restoring a sample file in your browser](https://pmarreck.github.io/rm_safe/README.html) without touching your files.
+[Try `rm-safe --help` in your browser](https://pmarreck.github.io/rm_safe/README.html#demo) or [look inside the Trash](https://pmarreck.github.io/rm_safe/README.html#trash). Move a sample file and inspect its contents, its `.trashinfo` record and the undo log without touching your files.
 
 Here’s a session with a sample file in `/demo` and the built-in Trash backend. The third log field tells you whether `--undo` applies.
 

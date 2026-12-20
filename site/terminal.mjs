@@ -1,9 +1,9 @@
-// Keep native text editing and an accessible transcript even without a canvas.
-// Only the fixed prompt receives ANSI formatting. User text stays printable.
+// Keep native text editing and a selectable transcript even without a canvas.
+// Long results open in scrollable text so the start of --help is never lost.
 export async function mountTerminal({host, transcript, input, status}) {
   await GhosttyWeb.init()
   const terminal = new GhosttyWeb.Terminal({
-    cols: 48, rows: 6, fontSize: 14, fontFamily: '"Berkeley Mono", monospace',
+    cols: 48, rows: 7, fontSize: 14, fontFamily: '"Berkeley Mono", monospace',
     disableStdin: true, cursorBlink: false, scrollback: 0,
     theme: {background:'#193549', foreground:'#ffffff', yellow:'#ffc600',
             green:'#99d9a4', cursor:'#193549'}
@@ -12,57 +12,64 @@ export async function mountTerminal({host, transcript, input, status}) {
   terminal.open(host)
   const keyboard = host.querySelector('textarea')
   if (keyboard) keyboard.tabIndex = -1
-  const fit = () => !host.hidden && terminal.resize(Math.max(20, Math.floor(host.clientWidth / 9.4)), 6)
-  fit()
-  new ResizeObserver(fit).observe(host)
-  host.parentElement.onclick = () => input.focus()
+  let textOnly = false
   // @big_o {"function":"terminal.paint","id":"transcript","n":"retained characters","work":"characters rendered","model":"O(n)"}
-  const paint = () => {
-    const text = transcript.textContent.replace(/^\$ /gm, '\x1b[33m$ \x1b[0m').replaceAll('\n', '\r\n')
+  function paint() {
+    const cols = Math.max(20,Math.floor(host.parentElement.clientWidth / 9.4))
+    const current = transcript.textContent.slice(Number(transcript.dataset.start))
+    const rows = current.split('\n').reduce((n,line) => n + Math.max(1,Math.ceil(line.length / cols)),0)
+    const long = rows > 7 || current.includes('\t') || /[^ -~\n]/.test(current)
+    host.hidden = textOnly || long
+    transcript.className = host.hidden ? '' : 'reader'
+    status.hidden = long
+    status.textContent = textOnly ? 'Show Ghostty' : 'Ghostty · Show text'
+    if (host.hidden) {
+      transcript.scrollTop = 0
+      transcript.scrollTop = transcript.childElementCount > 1 ? transcript.lastChild.offsetTop : 0
+      return
+    }
+    if (cols !== terminal.cols) terminal.resize(cols,7)
+    const text = transcript.textContent.replace(/[^ -~\n]/g,' ').replace(/^\$ /gm, '\x1b[33m$ \x1b[0m').replaceAll('\n', '\r\n')
     terminal.write('\x1b[?25l\x1b[2J\x1b[H' + text)
   }
+  new ResizeObserver(paint).observe(host.parentElement)
+  host.parentElement.onclick = () => { if (!host.hidden) input.focus() }
   new MutationObserver(paint).observe(transcript, {childList:true})
+  status.onclick = () => { textOnly = !textOnly; paint() }
   paint()
-  transcript.className = 'reader'
-  status.hidden = false
-  status.textContent = 'Ghostty · Show text'
-  status.onclick = () => {
-    host.hidden = !host.hidden
-    transcript.className = host.hidden ? '' : 'reader'
-    status.textContent = host.hidden ? 'Show Ghostty' : 'Ghostty · Show text'
-    if (host.hidden) transcript.scrollTop = transcript.scrollHeight
-    else { fit(); paint() }
-  }
 }
 
 export function connect({input, form, transcript, reset, buttons, commands, create, render}) {
   let model
-  let lines
   function restart() {
     model = create()
     input.value = ''
-    lines = []
-    transcript.textContent = ''
+    transcript.parentElement.classList.remove('expanded')
+    transcript.replaceChildren()
+    transcript.dataset.start = '0'
     render(model, -1, '')
   }
-  // @big_o {"function":"terminal.execute","id":"execute","n":"input characters","work":"retained lines","model":"O(1)","basis":"96 characters, last 12 lines"}
+  // @big_o {"function":"terminal.execute","id":"execute","n":"input characters","work":"characters handled","model":"O(n)","basis":"256 character inputs, 12 bounded responses"}
   function execute(raw) {
     input.value = ''
-    const command = raw.slice(0, 97).replace(/[^ -~]/g, '?').trim()
+    const command = raw.trim()
     if (!command) return
     if (command === 'reset') return restart()
     const result = model.run(command)
-    lines.push('$ ' + command)
-    if (result) lines.push(...result.split('\n'))
-    lines = lines.slice(-12)
-    transcript.textContent = lines.join('\n')
-    transcript.scrollTop = transcript.scrollHeight
+    transcript.parentElement.classList.toggle('expanded',result.split('\n').length > 7)
+    const block = document.createElement('span')
+    if (transcript.childElementCount === 12) transcript.firstChild.remove()
+    transcript.dataset.start = transcript.textContent.length
+    block.textContent = (transcript.childElementCount ? '\n' : '') + '$ ' + command + (result ? '\n' + result : '')
+    transcript.append(block)
+    transcript.scrollTop = transcript.childElementCount > 1 ? block.offsetTop : 0
     render(model, commands.indexOf(command), result)
   }
   reset.onclick = restart
-  form.onsubmit = event => { event.preventDefault(); execute(input.value || input.placeholder) }
-  buttons.forEach((button, i) => { button.onclick = () => execute(commands[i]) })
+  form.onsubmit = event => { event.preventDefault(); execute(input.value || (model.choices.length ? '' : input.placeholder)) }
+  buttons.forEach((button, i) => { button.onclick = () => execute(button.dataset.run || commands[i]) })
   restart()
   if (matchMedia('(min-width: 821px)').matches && !navigator.maxTouchPoints && !location.hash)
     input.focus({preventScroll:true})
+  return execute
 }

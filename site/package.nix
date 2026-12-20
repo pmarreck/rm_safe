@@ -5,7 +5,7 @@ let
     hash = "sha256-kL9HO2x/Q6teUu6Y2CleBPscawe5KOl5VInfHoy4gC4=";
   };
 in pkgs.runCommand "rm-safe-pages" {
-  nativeBuildInputs = [ pkgs.nodejs pkgs.librsvg ];
+  nativeBuildInputs = [ pkgs.nodejs pkgs.librsvg pkgs.luajit ];
   FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
   revision = self.rev or "";
   count = if self ? revCount then toString self.revCount else "";
@@ -16,6 +16,10 @@ in pkgs.runCommand "rm-safe-pages" {
   cp ${../README.md} README.md
   cp ${../LICENSE} LICENSE
   tar -xzf ${ghostty} package/dist/ghostty-web.umd.cjs package/LICENSE
+  # Capture native help using only synthetic account paths.
+  export HOME=/demo XDG_DATA_HOME=/demo
+  luajit ${../bin/rm-safe} --help > help.txt
+  luajit ${../bin/rm-safe} --about > about.txt
   node site/generate.mjs "$out" package "$revision" "$count"
   cp site/icon.svg "$out/"
   rsvg-convert -w 32 site/icon.svg -o "$out/icon.png"

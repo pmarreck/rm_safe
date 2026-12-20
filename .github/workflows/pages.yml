@@ -6,6 +6,7 @@ on:
       - README.md
       - LICENSE
       - site/**
+      - bin/rm-safe
       - flake.nix
       - flake.lock
       - .github/workflows/pages.yml

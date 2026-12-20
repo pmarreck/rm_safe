@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import './modes.mjs'
 import {createDemo} from './demo.mjs'
 
 const demo = createDemo()
@@ -14,16 +15,20 @@ for (const cmd of ['rm -rf /', 'rm-safe ../draft.txt', 'rm-safe draft.txt; echo 
 assert.equal(demo.run('rm-safe draft.txt'), '')
 assert.equal(demo.location, 'trash')
 assert.match(demo.run('cat draft.txt'), /No such file/)
-assert.match(demo.run('rm-safe draft.txt'), /No such file/)
+
 assert.equal(demo.run('rm-safe --log=1 | cut -f3'), 'TRASH_MANUAL')
 assert.match(demo.run('rm-safe --log'), /TRASH_MANUAL.*draft.txt/)
 assert.match(demo.run('rm-safe --undo'), /restored to \/demo\/draft.txt successfully/)
 assert.equal(demo.location, 'folder')
 assert.equal(demo.run('cat draft.txt'), 'Meet at the lighthouse.')
 assert.equal(demo.run('rm-safe --log=1 | cut -f3'), 'TRASH_RESTORE')
-assert.match(demo.run('rm-safe --log'), /^TRASH_RESTORE.*\nTRASH_MANUAL/)
+assert.deepEqual(demo.run('rm-safe --log').split('\n').map(line => line.split('\t')[2]), ['TRASH_RESTORE','TRASH_MANUAL'])
 assert.match(demo.run('rm-safe --undo'), /Trash path not found/)
 assert.equal(createDemo().run('rm-safe --log'), '')
+const duplicate = createDemo()
+duplicate.run('rm-safe draft.txt')
+assert.match(duplicate.run('rm-safe draft.txt'), /No such file/)
+assert.equal(duplicate.run('rm-safe --log=1 | cut -f3'), 'FAIL_NOEXIST')
 for (let i = 0; i < 100; i++) {
   demo.run('rm-safe draft.txt')
   demo.run('rm-safe --undo')
@@ -33,6 +38,11 @@ assert.ok(demo.run('rm-safe --log').split('\n').length <= 8)
 const page = readFileSync(process.argv[2] + '/README.html', 'utf8')
 const example = readFileSync('README.md','utf8').split('```console\n')[1].split('\n```')[0]
 assert.ok(page.includes(example))
+const cli = JSON.parse(page.match(/const cliText = (.*)\n/)[1])
+const cliDemo = createDemo(cli)
+assert.match(cliDemo.run('rm-safe --help'), /Usage:[^]*--undo-picker[^]*Trash location: \/demo\/Trash/)
+assert.match(cliDemo.run('rm-safe --about'), /^rm-safe: A safer/)
+assert.ok(page.includes('id="entries"'))
 const replay = createDemo()
 const blocks = example.split(/^\$ /m).slice(1)
 assert.equal(blocks.length, 4)
