@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>rm-safe · Give rm an undo</title>
+<meta name="description" content="Move a sample file to the Trash, inspect the log and restore it in a browser simulation of rm-safe for Linux and macOS.">
+<link rel="canonical" href="https://pmarreck.github.io/rm_safe/README.html">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="apple-touch-icon" href="touch.png">
+<meta property="og:title" content="rm-safe · Give rm an undo">
+<meta property="og:description" content="Try a Trash move, inspect the log and restore a sample file on this page.">
+<meta property="og:url" content="https://pmarreck.github.io/rm_safe/README.html">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://pmarreck.github.io/rm_safe/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A draft, a folder and the Trash above the rm-safe undo command">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="rm-safe · Give rm an undo">
+<meta name="twitter:description" content="Try a Trash move, inspect the log and restore a sample file on this page.">
+<meta name="twitter:image" content="https://pmarreck.github.io/rm_safe/preview.png">
+<meta name="twitter:image:alt" content="A draft, a folder and the Trash above the rm-safe undo command">
+<script type="application/json" id="frontmatter">@@META@@</script>
+<style>@@CSS@@</style>
+</head>
+<body id="top">
+<header>
+  <a class="brand" href="#top"><svg width="34" height="34" viewBox="0 0 64 64" aria-hidden="true">
+    <rect width="64" height="64" rx="16" fill="#09654f"/>
+    <path d="M26 13 14 25l12 12M16 25h20a12 12 0 0 1 0 24H25" fill="none" stroke="#fffbe9" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>rm-safe</a>
+  <nav><a href="#example">Example</a><a href="https://github.com/pmarreck/rm_safe#quick-install-no-dependencies">Install</a>
+    <a href="https://github.com/pmarreck/rm_safe">GitHub ↗</a></nav>
+</header>
+<main>
+  <div class="intro"><h1>@@TITLE@@</h1>
+  <p>@@LEAD@@</p></div>
+
+  <section id="demo" hidden aria-label="Interactive demo">
+    <div class="bar"><h2>Try it here</h2><span class="tag">Simulation</span>
+      <button id="reset"><span aria-hidden="true">↻</span> Reset</button>
+    </div>
+    <div class="split">
+      <div class="visual">
+        <div id="scene"></div>
+        <div class="caption"><strong id="message" role="status"></strong>
+          <div id="tip"></div>
+        </div>
+      </div>
+      <div class="console">
+        <div class="terminal-title"><span>/demo/</span><button id="engine" type="button" hidden>Show text</button></div>
+        <div class="screen">
+          <pre id="welcome"><b>$</b> ls
+draft.txt
+
+<b>$</b> cat draft.txt
+Meet at the lighthouse.</pre>
+          <pre id="transcript" role="log" aria-label="Command history"></pre>
+          <div id="tty" aria-hidden="true" inert hidden></div>
+        </div>
+        <form id="prompt" autocomplete="off">
+          <label for="command">$</label>
+          <input id="command" aria-label="Demo command" aria-describedby="hint" maxlength="96" autocapitalize="off" spellcheck="false" autocorrect="off">
+          <button type="submit">Run ↵</button>
+        </form>
+        <div id="hint">Press Run for the suggestion or type <b>help</b> at <b>$</b>.</div>
+      </div>
+    </div>
+    <div id="actions">
+      <button><i>01</i>Move to Trash</button>
+      <button><i>02</i>View log</button>
+      <button><i>03</i>Undo</button>
+      <button><i>04</i>Read file</button>
+    </div>
+    <p class="note">Only a sample file lives in this tab. No shell, disk access or saved history. <a href="#runtime">How it works</a></p>
+  </section>
+  <section id="example">
+    <div><h2>Check before you undo</h2>
+      <p>@@LIMITS@@</p>
+      <p>The third field in the log identifies the backend. This example uses the built-in backend on Linux.</p>
+    </div>
+    <pre><code>@@CONSOLE@@</code></pre>
+  </section>
+  <p class="warning">@@WARNING@@</p>
+  <details id="runtime">
+    <summary>How it works and licenses</summary>
+    <p>Ghostty’s terminal parser runs locally in WebAssembly. JavaScript simulates a manual move and restore for one file. The log shows the last eight actions with abbreviated paths. Commands match a fixed list, including the exact log filter above. Reset clears the file state and history.</p>
+    <p>The installed CLI uses LuaJIT with native filesystem calls or Bash. This page cannot run either implementation. It omits helper programs, permission checks, collisions and automatic expiry. Without WebAssembly, the same controls use plain text. Without JavaScript, the example remains readable.</p>
+    <pre>@@LICENSE@@</pre>
+  </details>
+</main>
+<footer><span>rm-safe · @@VERSION@@</span><a href="https://github.com/pmarreck/rm_safe/blob/yolo/docs/reference.md">Command reference ↗</a></footer>
+<script>@@GHOSTTY@@</script>
+<script type="module">document.getElementById("scene").innerHTML = @@SCENE@@
+@@APP@@</script>
+</body>
+</html>

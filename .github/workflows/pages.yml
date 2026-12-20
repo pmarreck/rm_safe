@@ -1,0 +1,50 @@
+name: Pages
+on:
+  push:
+    branches: [yolo]
+    paths:
+      - README.md
+      - LICENSE
+      - site/**
+      - flake.nix
+      - flake.lock
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'pmarreck/rm_safe' && github.ref == 'refs/heads/yolo' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Build and check the guide
+        run: |
+          nix build .#pages
+          grep -Fq "\"revision\":\"$GITHUB_SHA\"" result/README.html
+          grep -Fq "r$(git rev-list --count HEAD)-${GITHUB_SHA:0:6}" result/README.html
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: result/
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

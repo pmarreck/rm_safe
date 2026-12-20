@@ -1,0 +1,41 @@
+<svg viewBox="0 0 480 214" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <linearGradient id="gold" x2="0" y2="1">
+      <stop stop-color="#ffe290"/><stop offset="1" stop-color="#ffbf50"/>
+    </linearGradient>
+    <linearGradient id="zinc">
+      <stop stop-color="#98b7ba"/><stop offset=".18" stop-color="#edf6ef"/>
+      <stop offset=".78" stop-color="#c7dfde"/><stop offset="1" stop-color="#8cacb1"/>
+    </linearGradient>
+  </defs>
+  <g stroke="#203f43" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <path fill="#203f43" opacity=".12" stroke="none" d="M32 167h153l18 10H48zm272 3h122l16 7H321z"/>
+    <path d="M42 163 33 79q-1-8 7-8h41l13 12h76q7 0 8 7l4 73z" fill="#ee9d37"/>
+    <path d="M318 92h107l-9 70q-1 7-8 7h-73q-7 0-8-7z" fill="#698b93"/>
+    <g id="paper">
+      <g transform="rotate(-7 107 88)">
+        <path d="M61 134V31q0-5 5-5h70l22 22v86z" fill="#fffef6"/>
+        <path d="M136 26v22h22" fill="#cce9db"/>
+        <path d="M75 47h27m-27 9h40" stroke="#489579" stroke-width="4"/>
+        <path d="M75 86h67m-67 9h47" stroke="#b5c7bc"/>
+        <text x="74" y="77" stroke="none" fill="#173939" font-size="14" font-weight="bold" font-family="monospace">draft.txt</text>
+      </g>
+    </g>
+    <path fill="url(#gold)" d="m42 163 10-56q1-7 9-7h122q8 0 6 8l-10 54q-1 7-9 7H49q-8 0-7-6Z"/>
+    <path d="M59 108h120" stroke="#fff1b6" stroke-width="4"/>
+    <path d="M98 132h33m-35 8h19" stroke="#98612c"/>
+    <path d="M318 92h107l-9 70q-1 7-8 7h-73q-7 0-8-7z" fill="url(#zinc)"/>
+    <path d="m344 110 3 42m24-42v42m27-42-3 42" stroke="#6a8d93" stroke-width="5"/>
+    <g id="lid">
+      <path d="M355 80v-7q0-5 6-5h21q6 0 6 5v7" fill="none" stroke-width="6"/>
+      <path d="M310 91q0-11 9-11h105q9 0 9 11v3H310Z" fill="url(#zinc)"/>
+    </g>
+    <g id="route" stroke="#17785d" fill="none" stroke-width="3.5">
+      <path d="M202 86Q243 52 284 85" stroke-dasharray="5 8"/>
+      <path d="m269 88 18-1-5-17"/>
+    </g>
+  </g>
+  <g font-family="monospace" font-size="16" fill="#254043" text-anchor="middle" font-weight="bold">
+    <text x="113" y="201">/demo/</text><text x="371" y="201">Trash</text>
+  </g>
+</svg>

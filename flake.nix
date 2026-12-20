@@ -71,6 +71,7 @@
         checkDeps = testDeps;
       in {
         packages = rec {
+          pages = import ./site/package.nix { inherit pkgs self; };
           rm-safe = pkgs.stdenv.mkDerivation {
             pname = "rm-safe"; version = "5.0";
             src = ./.;
@@ -172,7 +173,7 @@
         checks.package = self.packages.${system}.rm-safe;
 
         checks.tests = pkgs.runCommand "rm-safe-tests"
-          { nativeBuildInputs = checkDeps ++ [ luajitWithLfs ]; }
+          { nativeBuildInputs = checkDeps ++ [ luajitWithLfs pkgs.nodejs ]; }
           ''
             cp -r ${./.} src && chmod -R u+w src && cd src
             # The Linux build sandbox has /bin/sh but no /usr/bin/env, so the
@@ -185,6 +186,9 @@
             export RM_SAFE_TEST_SYSTEM_PATH=$PATH
             # macOS /bin/bash is 3.2; run that lane against the bash 3.2 the flake builds.
             export RM_SAFE_BASH32=${bash32}/bin/bash
+            # Replaying the example does not depend on the release stamp.
+            node site/test.mjs ${import ./site/package.nix { inherit pkgs; self = {}; }}
+            node site/fixture.mjs
             bin/test/run-all
             touch $out
           '';

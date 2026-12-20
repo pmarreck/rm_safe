@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {createDemo} from './demo.mjs'
+
+const demo = createDemo()
+assert.equal(demo.location, 'folder')
+assert.equal(demo.run('cat draft.txt'), 'Meet at the lighthouse.')
+assert.match(demo.run('rm-safe --undo'), /No TRASH_MANUAL/)
+for (const cmd of ['rm -rf /', 'rm-safe ../draft.txt', 'rm-safe draft.txt; echo foo',
+                   'rm-safe draft.txt\nrm-safe --undo', 'cat /etc/passwd', 'a'.repeat(1024)]) {
+  assert.match(demo.run(cmd), /help/)
+  assert.equal(demo.location, 'folder')
+}
+assert.equal(demo.run('rm-safe draft.txt'), '')
+assert.equal(demo.location, 'trash')
+assert.match(demo.run('cat draft.txt'), /No such file/)
+assert.match(demo.run('rm-safe draft.txt'), /No such file/)
+assert.equal(demo.run('rm-safe --log=1 | cut -f3'), 'TRASH_MANUAL')
+assert.match(demo.run('rm-safe --log'), /TRASH_MANUAL.*draft.txt/)
+assert.match(demo.run('rm-safe --undo'), /restored to \/demo\/draft.txt successfully/)
+assert.equal(demo.location, 'folder')
+assert.equal(demo.run('cat draft.txt'), 'Meet at the lighthouse.')
+assert.equal(demo.run('rm-safe --log=1 | cut -f3'), 'TRASH_RESTORE')
+assert.match(demo.run('rm-safe --log'), /^TRASH_RESTORE.*\nTRASH_MANUAL/)
+assert.match(demo.run('rm-safe --undo'), /Trash path not found/)
+assert.equal(createDemo().run('rm-safe --log'), '')
+for (let i = 0; i < 100; i++) {
+  demo.run('rm-safe draft.txt')
+  demo.run('rm-safe --undo')
+}
+assert.ok(demo.run('rm-safe --log').split('\n').length <= 8)
+
+const page = readFileSync(process.argv[2] + '/README.html', 'utf8')
+const example = readFileSync('README.md','utf8').split('```console\n')[1].split('\n```')[0]
+assert.ok(page.includes(example))
+const replay = createDemo()
+const blocks = example.split(/^\$ /m).slice(1)
+assert.equal(blocks.length, 4)
+for (const block of blocks) {
+  const [command, ...lines] = block.trimEnd().split('\n')
+  assert.equal(replay.run(command), lines.join('\n'))
+}
+assert.equal(replay.location, 'folder')
+assert.ok(!page.includes('@@LEAD@@'))
+assert.match(page, /Copyright \(c\) 2025 Coder/)
+assert.match(page, /Mitchell Hashimoto, Ghostty contributors/)
+console.log('Verified manual Trash demo, reset, bounded history and README replay')

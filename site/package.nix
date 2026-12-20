@@ -1,0 +1,25 @@
+{ pkgs, self }:
+let
+  ghostty = pkgs.fetchurl {
+    url = "https://registry.npmjs.org/ghostty-web/-/ghostty-web-0.4.0.tgz";
+    hash = "sha256-kL9HO2x/Q6teUu6Y2CleBPscawe5KOl5VInfHoy4gC4=";
+  };
+in pkgs.runCommand "rm-safe-pages" {
+  nativeBuildInputs = [ pkgs.nodejs pkgs.librsvg ];
+  FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+  revision = self.rev or "";
+  count = if self ? revCount then toString self.revCount else "";
+} ''
+  mkdir "$out"
+  export XDG_CACHE_HOME="$TMPDIR/cache"
+  cp -r ${./.} site
+  cp ${../README.md} README.md
+  cp ${../LICENSE} LICENSE
+  tar -xzf ${ghostty} package/dist/ghostty-web.umd.cjs package/LICENSE
+  node site/generate.mjs "$out" package "$revision" "$count"
+  cp site/icon.svg "$out/"
+  rsvg-convert -w 32 site/icon.svg -o "$out/icon.png"
+  rsvg-convert -w 180 site/icon.svg -o "$out/touch.png"
+  rsvg-convert preview.svg -o "$out/preview.png"
+  node site/test.mjs "$out"
+''

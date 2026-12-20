@@ -19,6 +19,7 @@ Open work in priority order. Completed items retire to docs/PLAN_LOG.md; backgro
 - [x] 30-day retention: once a day a normal rm-safe run forks `empty-trash --retention`, which expires Trash entries and log fragments older than RM_SAFE_RETENTION_DAYS (default 30), deleting through atomic renames into a private staging dir so it never races --undo; lock only dedupes; injectable clock; fixture-only tests (inbox 2026-11-30). Detached with every inherited descriptor closed; host volumes only under the account's own HOME; RM_SAFE_NOW refused without forged volume sources. (done 2026-11-30 14:21 EST)
 
 - [x] RM_SAFE_NOTICE=0 lets a caller mute the rm shim's outcome notices (tiffz request for the owner, 2026-11-30; their silent-stderr tests broke); errors, refusals and the OBLITERATE warning still print. Commit 367e84c. (done 2026-11-30 15:00 EST)
+- [ ] Publish a browser demo of a manual Trash move, log inspection and undo from a shared README example. Verify the public page and preserve existing log readers. (impact: 5, exposure: 5, upfront: 4, carrying: 2, id: 01a293cbd92a71b8b686c3b76b189de0)
 
 ## Decisions for Peter
 

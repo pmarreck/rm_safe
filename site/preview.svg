@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
+  <rect width="1200" height="630" fill="#f9f7ef"/>
+  <g font-family="DejaVu Sans" font-weight="bold" fill="#193549">
+    <text x="86" y="128" font-size="50">rm-safe</text>
+    <text x="80" y="292" font-size="94">Give rm</text>
+    <text x="80" y="406" font-size="94">an <tspan fill="#09654f">undo.</tspan></text>
+  </g>
+  <g transform="translate(615 188) scale(1.12)">@@SCENE@@</g>
+  <rect x="80" y="477" width="1040" height="90" rx="16" fill="#193549"/>
+  <text x="113" y="536" font-family="DejaVu Sans Mono" font-size="38" fill="#ffffff"><tspan fill="#ffc600">$</tspan><tspan dx="24">rm-safe --undo</tspan></text>
+</svg>
