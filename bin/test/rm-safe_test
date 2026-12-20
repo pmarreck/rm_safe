@@ -5,6 +5,40 @@
 
 RM_SAFE_TEST_NAME=rm-safe-test
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rm_safe_test_lib.bash"
+# Check local XDG time and UTC audit time independently, even on a UTC builder.
+((tests++))
+run_cmd
+if [[ $RM_RC -eq 1 && $RM_ERR == *"missing operand"* && $RM_ERR == *"--help"* ]]; then
+	echo "OK no arguments reports the missing operand and help"
+else
+	printf 'FAIL no operands: %s\n' "$RM_ERR" >&2
+	((fails++))
+fi
+
+reset_trash
+((tests++))
+sample='day #1%.txt'
+printf 'data\n' >"$WORK_DIR/$sample"
+stamp='%Y-%m-%dT%H:%M:%S'
+before_local=$(TZ=EST5 date "+$stamp")
+before_utc=$(date -u "+${stamp}Z")
+TZ=EST5 run_cmd "$WORK_DIR/$sample"
+after_utc=$(date -u "+${stamp}Z")
+after_local=$(TZ=EST5 date "+$stamp")
+audit=$(read_all_logs)
+utc=${audit%%$'\t'*}
+metadata=$(cat "$TRASH_INFO/$sample.trashinfo")
+local_time=${metadata##*DeletionDate=}
+if [[ $RM_RC -eq 0 && $(cat "$TRASH_FILES/$sample") == data &&
+	$metadata == $'[Trash Info]\nPath='*'/day%20%231%25.txt'$'\nDeletionDate='"$local_time" &&
+	! $local_time < $before_local && ! $local_time > $after_local &&
+	! $utc < $before_utc && ! $utc > $after_utc && $utc == *Z ]]; then
+	echo "OK XDG metadata uses local time and escaped paths, audit uses UTC"
+else
+	printf 'FAIL XDG time or path: %s (local %s to %s, audit %s, UTC %s to %s)\n' "$metadata" "$before_local" "$after_local" "$utc" "$before_utc" "$after_utc" >&2
+	((fails++))
+fi
+
 
 # Test 0: the selected impl is the one being exercised
 ((tests++))

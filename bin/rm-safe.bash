@@ -212,7 +212,7 @@ timestamp_utc_into() {
 	local __tmp_ts
 
 	if [[ $HAS_PRINTF_TIME == true ]]; then
-		printf -v "$__out_var" "%(${format})T" -1
+		TZ=UTC0 printf -v "$__out_var" "%(${format})T" -1
 	else
 		__tmp_ts=$(date -u "+$format")
 		printf -v "$__out_var" '%s' "$__tmp_ts"
@@ -1070,7 +1070,12 @@ place_in_trash_into() { # $1 = out name var, $2 = out diagnostic var, $3 = abs p
 	local abs_path=$3 base_name=${3##*/} staging staged attempt name info_file body
 	local encoded_path="" deletion_date=""
 	url_encode_path_into encoded_path "$abs_path"
-	timestamp_utc_into deletion_date '%Y-%m-%dT%H:%M:%S'
+	# XDG DeletionDate is local wall time, unlike UTC audit timestamps.
+	if [[ $HAS_PRINTF_TIME == true ]]; then
+		printf -v deletion_date '%(%Y-%m-%dT%H:%M:%S)T' -1 || return 1
+	else
+		deletion_date=$(date +%Y-%m-%dT%H:%M:%S) || return 1
+	fi
 	printf -v body '[Trash Info]\nPath=%s\nDeletionDate=%s\n' "$encoded_path" "$deletion_date"
 
 	staging=$("$GMKTEMP" -d "$TRASH_BASE_DIR/.rm-safe-staging.XXXXXX" 2>/dev/null) || return 1

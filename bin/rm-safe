@@ -1422,7 +1422,7 @@ end
 local function place_in_trash(abs_path)
 	local base_name = basename(abs_path)
 	local body = string.format("[Trash Info]\nPath=%s\nDeletionDate=%s\n",
-		url_encode_path(abs_path), timestamp_utc("%Y-%m-%dT%H:%M:%S"))
+		url_encode_path(abs_path), os.date("%Y-%m-%dT%H:%M:%S"))
 	local src, staging_dir = abs_path, nil
 	for attempt = 0, MAX_NAME_ATTEMPTS - 1 do
 		local name = trash_candidate_name(base_name, attempt)
@@ -1822,7 +1822,7 @@ for i = 1, #arg do
 	args[#args + 1] = arg[i]
 end
 
-if args[1] == "--log" or args[1]:match("^%-%-log=") then
+if args[1] and (args[1] == "--log" or args[1]:match("^%-%-log=")) then
 	if #args ~= 1 then
 		stderr_write("rm-safe: --log does not accept operands\n")
 		exit_with(1)

@@ -51,6 +51,23 @@ newest_log() { find "$trash/rm-safe-log" -type f -name '*empty-trash*' -exec cat
 
 stub_uname Linux
 
+# XDG requires the first occurrence of each field. Appended lines must
+# never turn a recent item into an old item, or change its selected name.
+((tests++))
+make_linux_fixture duplicates
+printf 'Path=/other/wrong.txt\nDeletionDate=%s\n' "$old_date" >>"$trash/info/new-dir.trashinfo"
+run_et --dry-run --match=new-dir
+by_name=$e_out
+by_name_rc=$e_rc
+run_et --dry-run --older-than=30
+if [[ $by_name_rc == 0 && $by_name == *"$trash/files/new-dir"* && $e_rc == 0 &&
+	$e_out == *"$trash/files/old.txt"* && $e_out != *"$trash/files/new-dir"* ]]; then
+	echo "OK Trash selection uses the first Path and DeletionDate"
+else
+	printf 'FAIL duplicate Trash fields: %s / %s\n' "$by_name" "$e_out" >&2
+	((fails++))
+fi
+
 # --dry-run lists every target and deletes nothing.
 ((tests++))
 make_linux_fixture dry

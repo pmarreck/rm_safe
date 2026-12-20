@@ -306,12 +306,14 @@ matches() {
 # --older-than keeps it.
 add_target() {
 	local path=$1 info=$2 line orig="" deleted="" ctime kind name orphan=false
+	local seen_path=false seen_date=false
 	[[ $info != "$path" ]] || orphan=true
 	if [[ -n $info && -f $info && ! -L $info ]]; then
 		while IFS= read -r line || [[ -n $line ]]; do
 			case $line in
-				Path=*) orig=${line#Path=} ;;
-				DeletionDate=*) deleted=${line#DeletionDate=} ;;
+				# XDG uses the first occurrence, including an empty value.
+				Path=*) if [[ $seen_path == false ]]; then orig=${line#Path=}; seen_path=true; fi ;;
+				DeletionDate=*) if [[ $seen_date == false ]]; then deleted=${line#DeletionDate=}; seen_date=true; fi ;;
 			esac
 		done <"$info"
 		[[ -z $orig ]] || printf -v orig '%b' "${orig//%/\\x}"
