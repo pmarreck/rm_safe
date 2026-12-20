@@ -15,10 +15,10 @@ class RmOutput extends HTMLElement {
 
   async open() {
     if (typeof WebAssembly === 'undefined') return this.notify(false)
-    await GhosttyWeb.init()
+    await Promise.all([GhosttyWeb.init(),document.fonts.ready])
     if (!this.isConnected) return
     const terminal = new GhosttyWeb.Terminal({
-      cols:48, rows:7, fontSize:14, fontFamily:'"Berkeley Mono",monospace',
+      cols:48, rows:7, fontSize:14, fontFamily:getComputedStyle(this).fontFamily,
       disableStdin:true, cursorBlink:false, scrollback:0,
       theme:{background:'#193549',foreground:'#ffffff',cursor:'#193549'}
     })

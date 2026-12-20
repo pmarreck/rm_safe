@@ -14,6 +14,7 @@ h1,h2,p,pre{margin:0}
 .intro{padding:42px 0 32px}
 h1{font-size:clamp(50px,7vw,86px);font-weight:720;line-height:1.04;letter-spacing:-.065em}
 h1 span{font-family:var(--mono);font-size:.94em}
+#scene text{font-family:var(--mono)}
 em{font:italic 1.13em/.85 Georgia,serif;color:var(--green);letter-spacing:-.065em}
 .intro p{font-size:clamp(17px,1.6vw,20px);max-width:830px;color:#41585b;margin-top:18px}
 #demo{border:1px solid #adbfba;border-radius:18px;box-shadow:0 5px 0 #e6e9df;background:#fffefa;overflow:hidden}
@@ -77,6 +78,7 @@ details pre{font-size:13px;margin-top:16px}
 footer{border-top:1px solid var(--line);font:13px var(--mono);padding:22px 0 32px;flex-wrap:wrap}
 @media(max-width:820px){
   body{padding:0 16px}
+  footer{flex-direction:column;align-items:flex-start;line-height:1.65}
   header{height:64px}
   nav{gap:14px;font-size:14px}
   .brand{font-size:18px;gap:7px}

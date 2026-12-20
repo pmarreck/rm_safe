@@ -37,6 +37,10 @@ for (let i = 0; i < 100; i++) {
 assert.ok(demo.run('rm-safe --log').split('\n').length <= 8)
 
 const page = readFileSync(process.argv[2] + '/README.html', 'utf8')
+assert.equal(readFileSync(process.argv[2] + '/index.html','utf8'),page)
+const footer = page.match(/<footer>([^]*?)<\/footer>/)[1]
+assert.ok(footer.includes('<a href="https://usgraphics.com/products/berkeley-mono">Berkeley Mono</a> by U.S. Graphics Company'))
+assert.doesNotMatch(page.match(/<style>([^]*?)<\/style>/)[1],/@font-face/i)
 const example = readFileSync('README.md','utf8').split('```console\n')[1].split('\n```')[0]
 assert.ok(page.includes(example))
 const cli = JSON.parse(page.match(/const cliText = (.*)\n/)[1])

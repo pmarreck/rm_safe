@@ -269,6 +269,22 @@ try{
    assert.match(await js('transcript.textContent'), /files\/\n  draft.txt\ninfo\/\n  draft.txt.trashinfo/)
    await enter('rm-safe --help')
    assert.equal(await js('tty.hidden && transcript.lastChild.offsetTop===transcript.scrollTop'),true)
+   // Tab from the closed disclosure to the first permanent footer link.
+   await js('document.querySelector("#runtime summary").focus()')
+   await key('Tab',9)
+   await paint()
+   assert.equal(await js('document.activeElement.href'),'https://usgraphics.com/products/berkeley-mono')
+   assert.equal(await js(`(()=>{
+     const link = document.activeElement
+     const rect = link.getBoundingClientRect()
+     const style = getComputedStyle(link)
+     return link.matches('footer a:focus-visible') && link.textContent==='Berkeley Mono' &&
+       style.cursor==='pointer' && style.outlineStyle!=='none' &&
+       rect.left>=0 && rect.right<=innerWidth && rect.top>=0 && rect.bottom<=innerHeight &&
+       document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)===link
+   })()`),true)
+   assert.equal(await js('getComputedStyle(command).fontFamily.startsWith(\'"Berkeley Mono"\') && tty.terminal.options.fontFamily===getComputedStyle(command).fontFamily'),true)
+   await shot(width+'-footer')
  }
  // A fresh document keeps the fragment and loses every in-memory file change.
  await js('window.beforeReload=true')
