@@ -1,3 +1,4 @@
+import {luaProgram, runtime} from "./bundle.mjs"
 import {readFileSync, writeFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 
@@ -14,7 +15,7 @@ const example = md.split('```console\n')[1].split('\n```')[0]
 const warning = md.split('<!-- limits -->\n')[1].split('\n\n')[0]
 const version = revision && count ? 'r' + count + '-' + revision.slice(0,6) : 'Local preview'
 const meta = {schema:1, kind:'guide', title:'rm-safe', language:'en', revision:revision || null,
-              version, sources:['README.md'], demo:'Simulated manual Trash backend'}
+              version, sources:['README.md'], demo:'Lua CLI on an in-memory volume'}
 const scene = read("site/scene.svg")
 const [title, intro] = lead.split(" on macOS and Linux. ")
 assert.ok(title.endsWith("undo") && intro)
@@ -30,13 +31,13 @@ const pieces = {
   LEAD:escape(intro).replace(/`([^`]+)`/g, '<code>$1</code>'),
   LIMITS:escape(warning).replace(/`([^`]+)`/g, '<code>$1</code>'),
   CONSOLE:escape(example), META:json(meta), VERSION:version,
-  CSS:read('site/style.css'), SCENE:json(scene),
+  CSS:read('site/style.css'), SCENE:scene, ELM:read('elm.js'), LUA:runtime('lua/package'), SOURCE:json(luaProgram()),
   GHOSTTY:read(ghostty + '/dist/ghostty-web.umd.cjs'),
-  APP:['files','options','demo','terminal','inspector','app'].map(name => read('site/' + name + '.mjs')
+  APP:['files','options','demo','terminal','app'].map(name => read('site/' + name + '.mjs')
     .replace(/^import .*$/gm, '').replace(/^export /gm,'')).join('\n'),
-  LICENSE:escape([read('LICENSE'), read(ghostty + '/LICENSE'), read('site/Ghostty-LICENSE')].join('\n'))
+  LICENSE:escape([read('LICENSE'),read('lua/package/LICENSE'),read(ghostty + '/LICENSE'), read('site/Ghostty-LICENSE')].join('\n'))
 }
-for (const script of [pieces.APP,pieces.GHOSTTY]) assert.doesNotMatch(script, /<\/script/i)
+for (const script of [pieces.APP,pieces.GHOSTTY,pieces.ELM,pieces.LUA]) assert.doesNotMatch(script, /<\/script/i)
 const used = new Set()
 const html = read('site/page.html').replace(/@@([A-Z]+)@@/g, (_,key) => {
   assert.ok(Object.hasOwn(pieces,key),key)

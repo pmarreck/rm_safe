@@ -1,3 +1,4 @@
+import "./test-runtime.mjs"
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import './modes.mjs'
@@ -39,10 +40,14 @@ const page = readFileSync(process.argv[2] + '/README.html', 'utf8')
 const example = readFileSync('README.md','utf8').split('```console\n')[1].split('\n```')[0]
 assert.ok(page.includes(example))
 const cli = JSON.parse(page.match(/const cliText = (.*)\n/)[1])
-const cliDemo = createDemo(cli)
+const cliDemo = createDemo()
+assert.equal(cliDemo.run("rm-safe --help"),cli.help)
+assert.equal(cliDemo.run("rm-safe --about"),cli.about)
 assert.match(cliDemo.run('rm-safe --help'), /Usage:[^]*--undo-picker[^]*Trash location: \/demo\/Trash/)
 assert.match(cliDemo.run('rm-safe --about'), /^rm-safe: A safer/)
-assert.ok(page.includes('id="entries"'))
+assert.ok(page.includes('id="mount"'))
+assert.match(page, /Elm\.Main\.init\(/)
+assert.ok(page.includes('"entries"')) // Elm renders the tree. browser.mjs exercises its controls.
 const replay = createDemo()
 const blocks = example.split(/^\$ /m).slice(1)
 assert.equal(blocks.length, 4)

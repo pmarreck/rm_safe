@@ -1,6 +1,7 @@
+import "./test-runtime.mjs"
 // Run only inside the Nix check, where TMPDIR is private and disposable.
 // Never interpret README text as executable input.
-import {execFileSync} from 'node:child_process'
+import {execFileSync,spawnSync} from 'node:child_process'
 import {mkdtempSync, readFileSync, writeFileSync, existsSync, realpathSync, symlinkSync, mkdirSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {createDemo} from './demo.mjs'
@@ -48,3 +49,20 @@ assert.equal(example, [
   '$ rm-safe --undo', restore.trimEnd(), '$ cat draft.txt', contents.trimEnd()
 ].join('\n'))
 console.log('Verified README output against native rm-safe with normalized fixture paths')
+
+// A non-preset invocation, parser failure, and successful recovery. Only
+// these literal argv values are run, inside the same isolated volume.
+const name = 'café 3.txt'
+writeFileSync(root + '/' + name,'new text',{flag:'wx'})
+model.add(name,'new text')
+for (const [line,argv] of [
+  ['rm-safe --bad',['--bad']],
+  ['rm-safe -v -- "café 3.txt"',['-v','--',name]],
+  ['rm-safe --undo',['--undo']]
+]) {
+  const native = spawnSync(cli,argv,options)
+  assert.equal(model.run(line), (native.stdout + native.stderr).replaceAll(trash,'/demo/Trash').replaceAll(root,'/demo').trimEnd())
+  assert.equal(model.code,native.status)
+}
+assert.equal(readFileSync(root + '/' + name,'utf8'),model.run('cat "café 3.txt"'))
+console.log('Verified custom arguments, invalid option, exit status and recovery against native rm-safe')

@@ -1,7 +1,6 @@
-import {sampleFiles, resolveDemo, listDemo, trashRoot} from './files.mjs'
-import {words, parseOptions, demoError} from './options.mjs'
+import {volume, resolveDemo, listDemo, trashRoot} from './files.mjs'
+import {words, demoError} from './options.mjs'
 
-export const actions = ['rm-safe draft.txt', 'rm-safe --log', 'rm-safe --undo', 'cat draft.txt']
 const guide = `Demo commands
 rm-safe --help    Full CLI reference
 ls                List sample files
@@ -13,149 +12,106 @@ cat Trash/info/draft.txt.trashinfo
 rm-safe --log=2
 rm-safe --undo -2
 rm-safe --undo-picker
-rm-safe --test    Check a new simulation
+rm-safe --test    Check a fresh workspace
 reset             Start over`
 
-// The running demo is untouched even if a self-check fails.
-function checkDemo() {
-  const test = sampleFiles()
-  test.move('draft.txt')
-  const checks = [
-    test.snapshot().get(trashRoot + '/files/draft.txt') === 'Meet at the lighthouse.',
-    test.info.get('draft.txt')?.includes('Path=/demo/draft.txt\n')
-  ]
-  test.restore(1)
-  checks.push(!test.info.size && test.snapshot().has('/demo/draft.txt'))
-  return 'Demo checks (move, metadata, undo): ' + checks.filter(Boolean).length + ' passed, ' +
-    checks.filter(value => !value).length + ' failed.\nRun ./test in the repo for the native suite.'
-}
-
-export function createDemo(cli = {help:guide, about:'rm-safe · interactive demo'}) {
-  const fs = sampleFiles()
-  let cwd = '/demo'
-  let pending = null
-  const moves = () => fs.log.filter(row => row.action === 'TRASH_MANUAL')
-  const missing = name => "rm-safe: '" + name + "': No such file or directory"
-
-  // @big_o {"function":"demo.moveBatch","id":"batch","n":"operand characters","work":"operand visits","model":"O(n)","basis":"bounded virtual entries and history"}
-  function moveBatch(opts, start = 0, answer) {
-    const lines = []
-    for (let i = start; i < opts.operands.length; i++) {
-      const raw = opts.operands[i]
-      const source = resolveDemo(raw, cwd)
-      const name = source.slice('/demo/'.length)
-      if (!fs.entries.has(name) || fs.info.has(name)) {
-        if (!opts.f) {
-          lines.push(missing(raw))
-          fs.record('FAIL_NOEXIST',raw,'N/A')
-        }
-        continue
-      }
-      if (typeof fs.entries.get(name) !== 'string' && !opts.r) {
-        lines.push("rm-safe: '" + raw + "': Is a directory (use -r)")
-        fs.record('FAIL_ISDIR',source,'N/A')
-        continue
-      }
-      if (opts.v && answer === undefined) lines.push('rm-safe: Processing: ' + raw + ' -> ' + source)
-      if (opts.i && !opts.f) {
-        if (answer === undefined) {
-          pending = {opts, index:i, choices:['y','n']}
-          lines.push("rm-safe: Remove '" + raw + "'? (y/n)")
-          break
-        }
-        const yes = answer
-        answer = undefined
-        if (!yes) {
-          fs.record('SKIP_INTERACTIVE',source,'N/A')
-          lines.push('Kept ' + raw)
-          continue
-        }
-      }
-      fs.move(name)
-      if (opts.v) lines.push("rm-safe: Moved '" + raw + "' to trash as '" + name + "'")
-    }
-    return lines.join('\n')
+// This adapter provides argv, a private volume, a clock and tty I/O. The
+// native parser and command loop run inside Lua, including the picker.
+export function createDemo(load = globalThis.loadRmSafe) {
+  const fs = volume()
+  let execute = load(), output = '', code = 0, choices = [], added = 0
+  fs.write = text => { output += text }
+  fs.choice = value => choices.push(value)
+  fs.checks = () => {
+    const other = createDemo(load)
+    other.run('rm-safe draft.txt')
+    const checks = [
+      other.run('cat Trash/files/draft.txt') === 'Meet at the lighthouse.',
+      other.run('cat Trash/info/draft.txt.trashinfo').includes('Path=/demo/draft.txt\n')
+    ]
+    other.run('rm-safe --undo')
+    checks.push(!other.count && other.location === 'folder')
+    fs.write('Browser checks (move, metadata, undo): ' + checks.filter(Boolean).length +
+      ' passed. Run ./test in the repo for the native suite.')
+    return checks.every(Boolean)
   }
 
-  // @big_o {"function":"demo.answerPrompt","id":"answer","n":"command characters","work":"characters checked","model":"O(n)","basis":"bounded pending batch"}
-  function answerPrompt(command) {
-    const prompt = pending
-    if (command === 'cancel' || command === 'q') {
-      pending = null
-      return 'Canceled.'
-    }
-    if (prompt.opts) {
-      if (!/^(y|yes|n|no)$/i.test(command)) return 'Answer y or n, or type cancel.'
-      pending = null
-      return moveBatch(prompt.opts, prompt.index, /^y/i.test(command))
-    }
-    if (!prompt.choices.includes(command)) return 'Choose a listed number or type cancel.'
-    pending = null
-    return fs.restore(Number(command))
+  function fail(message) { code = 1; return message }
+  function invoke(args) {
+    choices = []
+    output = ''
+    code = execute.call(fs,args)
+    return output.replace(/\n$/,'')
   }
 
-  // @big_o {"function":"demo.run","id":"command","n":"input characters","work":"token and virtual entry visits","model":"O(n)","basis":"fixed virtual files and at most 8 events"}
   function run(raw) {
-    if (raw.length > 256) return demoError
+    if (raw.length > 256) return fail(demoError)
     const command = raw.trim()
-    if (pending) return answerPrompt(command)
+    if (choices.length) {
+      if (['q','cancel'].includes(command)) {
+        execute = load()
+        choices = []
+        code = 130
+        return 'Canceled.'
+      }
+      const selected = /^(yes|no)$/i.test(command) ? command[0].toLowerCase() : command.toLowerCase()
+      return choices.includes(selected) ? invoke(selected) : 'Choose a listed answer or type cancel.'
+    }
+    code = 0
     if (command === 'help') return guide
-    if (command === 'rm-safe --log=1 | cut -f3') return fs.log[0]?.action ?? ''
+    if (command === 'rm-safe --log=1 | cut -f3') return invoke(['--log=1']).split('\t')[2] ?? ''
     const args = words(command)
-    if (!args?.length) return demoError
+    if (!args?.length) return fail(demoError)
     const program = args.shift()
-    if (program === 'pwd' && !args.length) return cwd
+    if (program === 'pwd' && !args.length) return fs.cwd
     if (['ls','tree','cat','cd'].includes(program)) {
       let recursive = program === 'tree'
       if (program === 'ls' && /^-[alR]+$/.test(args[0])) recursive = args.shift().includes('R')
-      if (args.length > 1) return demoError
-      const path = resolveDemo(args[0] ?? (program === 'cd' ? '/demo' : '.'),cwd)
-      if (!path) return demoError
+      if (args.length > 1) return fail(demoError)
+      const path = resolveDemo(args[0] ?? (program === 'cd' ? '/demo' : '.'),fs.cwd)
+      if (!path) return fail(demoError)
       const nodes = fs.snapshot()
+      if (!nodes.has(path)) return fail(program + ': ' + args[0] + ': No such file or directory')
       if (program === 'cd') {
-        if (nodes.get(path) !== null) return 'Not a sample directory.'
-        cwd = path
+        if (nodes.get(path) !== null) return fail('Not a sample directory.')
+        fs.cwd = path
         return ''
       }
-      if (program === 'cat') {
-        if (!nodes.has(path)) return 'cat: ' + args[0] + ': No such file or directory'
-        return nodes.get(path) ?? 'cat: Is a directory'
-      }
+      if (program === 'cat') return nodes.get(path) ?? fail('cat: Is a directory')
       return listDemo(nodes,path,recursive)
     }
-    if (!['rm-safe','rm-safe.bash','rm'].includes(program)) return demoError
-    const opts = parseOptions(args)
-    if (opts.error) return 'rm-safe: ' + opts.error
-    if (opts.mode === 'h') return cli.help
-    if (opts.mode === 'a') return cli.about
-    if (opts.mode === 'test') return checkDemo()
-    if (opts.log) return fs.log.slice(0,opts.log).map(row => row.text).join('\n')
-    if (opts.undo) {
-      const items = moves()
-      if (!opts.picker || opts.offset !== 1 || !items.length) return fs.restore(opts.offset)
-      pending = {choices: items.map((_,i) => String(i + 1))}
-      return ['Choose a manual move by number, or type cancel.',
-        ...items.map((row,i) => (i + 1) + '  ' + row.source + (fs.active.get(row.source) === row ? '' : ' (restored)'))].join('\n')
+    if (!['rm-safe','rm-safe.bash','rm'].includes(program)) return fail(demoError)
+    // This volume only supports top-level operands. Trash is read-only.
+    for (const arg of args) {
+      if (arg.startsWith('-') && !arg.includes('/')) continue
+      const full = resolveDemo(arg,fs.cwd)
+      if (!full || !/^\/demo\/[^/]+$/.test(full) || full === trashRoot) return fail(demoError)
     }
-    if (!opts.operands.length) return "rm-safe: missing operand\nTry 'rm-safe --help' for more information."
-    // Reject the entire line before any change if a target escapes the sample
-    // list. Even a path inside Trash is read-only in this simulation.
-    for (const operand of opts.operands) {
-      const full = resolveDemo(operand,cwd)
-      if (!full || !/^\/demo\/[^/]+$/.test(full) || full === trashRoot) return demoError
-    }
-    return moveBatch(opts)
+    return invoke(args)
   }
+
   return {
     run, snapshot:fs.snapshot,
-    get location() { return fs.info.has('draft.txt') ? 'trash' : 'folder' },
-    get cwd() { return cwd },
-    get choices() { return pending?.choices ?? [] },
+    add(name,contents) {
+      if (choices.length || !name || name.length > 64 || name.trim() !== name ||
+          /[\\/"'|;&<>$\x00-\x1f\x60\x7f]/.test(name) || ['.','..','Trash','draft.txt','notes','field notes.txt'].includes(name) ||
+          contents.length > 4096 || added >= 5 || fs.nodes.has('/demo/' + name))
+        return fail('Use a new name or reset the workspace. You can add up to five files.')
+      code = 0
+      added++
+      fs.nodes.set('/demo/' + name,contents)
+      return 'Added /demo/' + name
+    },
+    get location() { return fs.nodes.has('/demo/draft.txt') ? 'folder' : 'trash' },
+    get cwd() { return fs.cwd },
+    get choices() { return choices },
+    get code() { return code },
     get undoCommand() {
-      const index = moves().findIndex(row => fs.active.get(row.source) === row)
+      const moves = fs.events.filter(row => row.action === 'TRASH_MANUAL')
+      const index = moves.findIndex(row => fs.active.get(row.target) === row)
       return index <= 0 ? 'rm-safe --undo' : 'rm-safe --undo -' + (index + 1)
     },
-    get count() { return fs.info.size },
-    get latest() { return fs.log[0] }
+    get count() { return fs.active.size },
+    get latest() { return fs.events[0] }
   }
 }

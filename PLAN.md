@@ -20,6 +20,7 @@ Open work in priority order. Completed items retire to docs/PLAN_LOG.md; backgro
 
 - [x] RM_SAFE_NOTICE=0 lets a caller mute the rm shim's outcome notices (tiffz request for the owner, 2026-11-30; their silent-stderr tests broke); errors, refusals and the OBLITERATE warning still print. Commit 367e84c. (done 2026-11-30 15:00 EST)
 - [x] Publish a browser demo of a manual Trash move, log inspection and undo from a shared README example. Verify the public page and preserve existing log readers. (impact: 5, exposure: 5, upfront: 4, carrying: 2, id: 01a293cbd92a71b8b686c3b76b189de0, done: 2026-12-20T09:37:55.454301040-05:00)
+- [x] Migrate both interactive README URLs to Elm with the real Lua command path, editable samples, responsive Trash inspector and browser checks. (impact: 5, exposure: 10, upfront: 6, carrying: 3, id: 01a294e98d557b659757ddd9e93a607d, done: 2026-12-20T15:14:40.031099475-05:00)
 
 ## Decisions for Peter
 

@@ -218,6 +218,20 @@ when either variable is unset or empty. A text search for the word
 
 ## Testing
 
+The browser guide uses optimized Elm and the Lua command loop from `bin/rm-safe`.
+Fengari runs the Lua code against an in-memory volume. The shell accepts
+literal words and quotes only. The demo never invokes a system shell.
+
+`./test` includes the offline Elm tests, formatter, review, command checks
+and native fixture comparison. For a release, also check the built page in
+Chromium with Node and Chromium on PATH. Run from the repository root.
+
+```sh
+nix build .#pages
+mkdir -p .evidence/browser
+(cd .evidence/browser && node ../../site/browser.mjs "$PWD/../../result" local-)
+```
+
 - Run all required checks: `./test`. This rebuilds the full suite and package install checks inside Nix's sandbox, even when cached results exist. For focused development in `nix develop`, run `bin/test/run-all` or an individual suite. The bash 3.2 lane runs `rm-safe.bash` and every shim under bash 3.2, as macOS `/bin/bash` would. macOS supplies that bash; elsewhere the flake builds GNU bash 3.2.57 (`nix build .#bash32`), which the Nix check and devShell name in `RM_SAFE_BASH32` and a plain run builds itself. Without a bash 3.2 the lane fails rather than skips.
 - Shims: `bin/test/rm_override_test`, `find_shim_test`, `resize_shim_test` (all: `bin/test/shim-suites`)
 - Main tool: `bin/rm-safe --test`

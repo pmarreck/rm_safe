@@ -3,13 +3,16 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    # Isolate the Elm 0.19.2 toolchain from the native CLI pin.
+    frontend.url = "github:NixOS/nixpkgs/2786a2a72088ecf32aea5b3ec52099e6a7cff78f";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
-  outputs = { self, nixpkgs, flake-utils }:
+  outputs = { self, nixpkgs, frontend, flake-utils }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs { inherit system; };
+        elmPkgs = frontend.legacyPackages.${system};
         lib = pkgs.lib;
 
         # rm-safe itself needs NOTHING but a bare luajit: bin/rm-safe reaches the
@@ -71,7 +74,7 @@
         checkDeps = testDeps;
       in {
         packages = rec {
-          pages = import ./site/package.nix { inherit pkgs self; };
+          pages = import ./site/package.nix { inherit pkgs elmPkgs self; };
           rm-safe = pkgs.stdenv.mkDerivation {
             pname = "rm-safe"; version = "5.0";
             src = ./.;
@@ -171,6 +174,8 @@
 
         # The package build runs its install check (the rm wrapper keeps the shim's header).
         checks.package = self.packages.${system}.rm-safe;
+        checks.elm = import ./site/checks.nix { pkgs = elmPkgs; };
+        checks.frontend = import ./site/default.nix { pkgs = elmPkgs; };
 
         checks.tests = pkgs.runCommand "rm-safe-tests"
           { nativeBuildInputs = checkDeps ++ [ luajitWithLfs pkgs.nodejs ]; }
@@ -187,8 +192,9 @@
             # macOS /bin/bash is 3.2; run that lane against the bash 3.2 the flake builds.
             export RM_SAFE_BASH32=${bash32}/bin/bash
             # Replaying the example does not depend on the release stamp.
-            node site/test.mjs ${import ./site/package.nix { inherit pkgs; self = {}; }}
-            node site/fixture.mjs
+            node site/test.mjs ${import ./site/package.nix { inherit pkgs elmPkgs; self = {}; }}
+            node site/fixture.mjs ${import ./site/package.nix { inherit pkgs elmPkgs; self = {}; }}
+            test -e ${import ./site/checks.nix { pkgs = elmPkgs; }}
             bin/test/run-all
             touch $out
           '';

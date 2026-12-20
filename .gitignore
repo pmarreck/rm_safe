@@ -20,3 +20,6 @@ HANDOFF*
 
 # Local verification logs.
 /.evidence/
+
+# Compiler cache
+elm-stuff/

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import {createDemo} from './demo.mjs'
 
-const model = createDemo({help:'Usage: rm-safe [OPTIONS]', about:'A safer rm'})
+const model = createDemo()
 const run = cmd => model.run(cmd)
-assert.match(run('rm-safe --help'), /Usage: rm-safe/)
+assert.match(run('rm-safe --help'), /Usage:\s+rm-safe/)
 assert.equal(run('rm-safe -h'), run('rm-safe --help'))
 assert.equal(run('rm-safe -a'), run('rm-safe --about'))
-assert.match(run('rm-safe --about'), /safer rm/)
+assert.equal(run('rm-safe --about'), "rm-safe: A safer 'rm' that moves files to the system trash instead of permanently deleting them.")
 assert.match(run('rm-safe'), /missing operand/)
 assert.match(run('rm-safe --log=0'), /positive whole number/)
 assert.match(run('rm-safe --undo=-0'), /Invalid undo offset/)
@@ -63,3 +63,23 @@ for (let i = 0; i < 12; i++) batch.run('rm-safe missing')
 assert.equal(batch.count,1)
 assert.match(batch.run(batch.undoCommand), /restored to \/demo\/draft.txt/)
 assert.equal(batch.count,0)
+
+const volume = createDemo()
+assert.match(volume.add('../escape','outside'),/new name/)
+for (const n of [1,2,3,4,5]) {
+  assert.match(volume.add('café ' + n, '<text>'),/Added/)
+  volume.run('rm-safe "café ' + n + '"')
+  assert.equal(volume.code,0)
+}
+assert.match(volume.add('sixth','extra'),/five files/)
+volume.run('rm-safe -r draft.txt "field notes.txt" notes')
+assert.equal(volume.count,8)
+for (let remaining = 8; remaining; remaining--) {
+  assert.match(volume.run(volume.undoCommand), /restored to/)
+  assert.equal(volume.count,remaining - 1)
+}
+assert.equal(volume.run('cat "café 3"'),'<text>')
+assert.match(volume.run('rm-safe -i draft.txt notes'),/y\/n/)
+assert.equal(volume.run('cancel'),'Canceled.')
+assert.equal(volume.code,130)
+assert.equal(volume.run('cat draft.txt'),'Meet at the lighthouse.')
